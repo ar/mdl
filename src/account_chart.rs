@@ -415,6 +415,8 @@ pub struct Evolution {
     pub dates: Vec<String>,
     pub series: Vec<BalanceSeries>,
     pub monthly: bool,
+    /// Total balance carried into the period: the last close before its first day.
+    pub opening: i64,
 }
 
 pub struct BalanceSeries {
@@ -545,6 +547,25 @@ pub fn evolution(
                 .ok_or("chart balance out of range")?;
         }
     }
+    fn opening(nodes: &[Node], from: &str) -> Result<i64, String> {
+        sum(nodes
+            .iter()
+            .map(|node| {
+                if node.file.is_some() {
+                    Ok(node
+                        .history
+                        .iter()
+                        .take_while(|row| row.date.as_str() < from)
+                        .last()
+                        .map_or(0, |row| row.balance))
+                } else {
+                    opening(&node.children, from)
+                }
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter())
+    }
+    let opening = opening(&chart.nodes, &from)?;
     if only_total {
         series.truncate(1);
     }
@@ -553,6 +574,7 @@ pub fn evolution(
         dates,
         series,
         monthly,
+        opening,
     })
 }
 

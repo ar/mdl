@@ -91,7 +91,8 @@ fn source(data: &Evolution) -> String {
     // Draw the total last so it stays visible where it coincides with a group.
     plots.rotate_left(1);
     let total = &data.series[0].values;
-    let change = (*total.last().unwrap() as i128) - total[0] as i128;
+    // Measure from the balance carried into the period, so first-day movements count.
+    let change = (*total.last().unwrap() as i128) - data.opening as i128;
     let change = format!(
         "{}{:.2}",
         if change >= 0 { "+" } else { "" },
@@ -107,7 +108,7 @@ fn source(data: &Evolution) -> String {
 #v(8pt)
 #grid(columns: (1fr, 1fr),
   [#text(size: 25pt, fill: rgb("#c5373a"), {total})\ #text(size: 9pt, "Latest total")],
-  [#text(size: 25pt, fill: rgb("#687078"), {change})\ #text(size: 9pt, "Change between first and last sample")])
+  [#text(size: 25pt, fill: rgb("#687078"), {change})\ #text(size: 9pt, "Change over the period, from the opening balance")])
 #v(12pt)
 #layout(size => {{
   let lw = 1.8cm
@@ -160,4 +161,26 @@ fn source(data: &Evolution) -> String {
         plots = plots.join(", "),
         legend = legend.join(",\n"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account_chart::BalanceSeries;
+
+    #[test]
+    fn change_counts_first_day_movements() {
+        let data = Evolution {
+            title: "T".into(),
+            dates: vec!["2024-01-01".into(), "2024-01-02".into()],
+            series: vec![BalanceSeries {
+                name: "Total".into(),
+                values: vec![15000, 12000],
+                group: true,
+            }],
+            monthly: false,
+            opening: 10000,
+        };
+        assert!(source(&data).contains("+20.00"));
+    }
 }
