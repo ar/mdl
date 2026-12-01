@@ -1,1 +1,2 @@
 - No AI Attribution
+- Run `git config core.hooksPath .githooks` once per clone; the pre-commit hook rejects code that is not `cargo fmt` clean
