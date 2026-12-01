@@ -1,8 +1,8 @@
 //! The ledger: entries and the document around the table, amounts, dates, periods,
 //! arithmetic expressions, lint, recalc, and saving (with a commit when the repository asks).
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::fs;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::git;
 use crate::render::render;
@@ -32,18 +32,30 @@ pub fn parse_amount(s: &str) -> Result<i64, String> {
     if int.is_empty() || frac.len() > 2 || !digits {
         return Err(format!("bad amount `{s}`"));
     }
-    let cents = int.parse::<i64>().ok().and_then(|v| v.checked_mul(100))
+    let cents = int
+        .parse::<i64>()
+        .ok()
+        .and_then(|v| v.checked_mul(100))
         .and_then(|v| v.checked_add(format!("{frac:0<2}").parse::<i64>().ok()?))
         .ok_or_else(|| format!("amount out of range `{s}`"))?;
     Ok(if neg { -cents } else { cents })
 }
 
 pub fn fmt_amount(c: i64) -> String {
-    format!("{}{}.{:02}", if c < 0 { "-" } else { "" }, c.abs() / 100, c.abs() % 100)
+    format!(
+        "{}{}.{:02}",
+        if c < 0 { "-" } else { "" },
+        c.abs() / 100,
+        c.abs() % 100
+    )
 }
 
 pub fn fmt_col(c: i64) -> String {
-    if c == 0 { String::new() } else { fmt_amount(c) }
+    if c == 0 {
+        String::new()
+    } else {
+        fmt_amount(c)
+    }
 }
 
 fn valid_date(d: &str) -> bool {
@@ -51,7 +63,9 @@ fn valid_date(d: &str) -> bool {
     b.len() == 10
         && b[4] == b'-'
         && b[7] == b'-'
-        && d.chars().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && d.chars()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
         && (1..=12).contains(&d[5..7].parse::<u8>().unwrap())
         && (1..=31).contains(&d[8..10].parse::<u8>().unwrap())
 }
@@ -78,19 +92,32 @@ pub fn period(words: &[String], today: &str) -> Result<Option<(String, String)>,
         ["this"] => (this.to_string(), this.to_string()),
         ["last"] => (month_add(this, -1), month_add(this, -1)),
         ["this" | "last", n] => {
-            let n: i64 = n.parse().ok().filter(|n| *n > 0).ok_or(format!("bad month count `{n}`"))?;
+            let n: i64 = n
+                .parse()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or(format!("bad month count `{n}`"))?;
             let end = if w[0] == "this" { 0 } else { -1 };
             (month_add(this, end - n + 1), month_add(this, end))
         }
         [a] if valid_month(a) => (a.to_string(), a.to_string()),
         [a, b] if valid_month(a) && valid_month(b) && a <= b => (a.to_string(), b.to_string()),
-        _ => return Err(format!("bad period `{}`: YYYY-MM [YYYY-MM] | this [N] | last [N]", w.join(" "))),
+        _ => {
+            return Err(format!(
+                "bad period `{}`: YYYY-MM [YYYY-MM] | this [N] | last [N]",
+                w.join(" ")
+            ))
+        }
     }))
 }
 
 /// `from` alone, or `from – to`.
 pub fn period_label(from: &str, to: &str) -> String {
-    if from == to { from.to_string() } else { format!("{from} – {to}") }
+    if from == to {
+        from.to_string()
+    } else {
+        format!("{from} – {to}")
+    }
 }
 
 /// The document narrowed to the months `from..=to`: their rows behind an opening row
@@ -98,16 +125,38 @@ pub fn period_label(from: &str, to: &str) -> String {
 /// balance before the period (rows are in date order, as lint requires).
 pub fn scoped(doc: Doc, p: &Option<(String, String)>) -> Doc {
     let Some((from, to)) = p else { return doc };
-    let before = doc.rows.iter().take_while(|e| &e.date[..7] < from.as_str()).count();
+    let before = doc
+        .rows
+        .iter()
+        .take_while(|e| &e.date[..7] < from.as_str())
+        .count();
     let balance = before.checked_sub(1).map_or(0, |i| doc.rows[i].balance);
-    let opening = Entry { date: format!("{from}-01"), desc: doc.header[4].clone(), debit: 0, credit: 0, balance, bold: false };
-    let rows = std::iter::once(opening).chain(doc.rows[before..].iter().filter(|e| &e.date[..7] <= to.as_str()).cloned()).collect();
+    let opening = Entry {
+        date: format!("{from}-01"),
+        desc: doc.header[4].clone(),
+        debit: 0,
+        credit: 0,
+        balance,
+        bold: false,
+    };
+    let rows = std::iter::once(opening)
+        .chain(
+            doc.rows[before..]
+                .iter()
+                .filter(|e| &e.date[..7] <= to.as_str())
+                .cloned(),
+        )
+        .collect();
     Doc { rows, ..doc }
 }
 
 // ponytail: UTC date, no local tz in stdlib; use --date to override.
 pub fn today() -> String {
-    let days = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 / 86400;
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        / 86400;
     let z = days + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -143,7 +192,11 @@ fn cells(line: &str) -> Option<Vec<String>> {
 }
 
 fn is_separator(line: &str) -> bool {
-    cells(line).is_some_and(|c| !c.is_empty() && c.iter().all(|c| c.trim_matches(':').chars().all(|ch| ch == '-') && c.contains('-')))
+    cells(line).is_some_and(|c| {
+        !c.is_empty()
+            && c.iter()
+                .all(|c| c.trim_matches(':').chars().all(|ch| ch == '-') && c.contains('-'))
+    })
 }
 
 /// (header_line, end_line_exclusive, header_labels) of the first 5-column table.
@@ -152,9 +205,17 @@ pub fn find_table(lines: &[&str]) -> Result<(usize, usize, Vec<String>), String>
     let start = lines
         .windows(2)
         .enumerate()
-        .position(|(i, w)| visible[i] && visible[i + 1] && cells(w[0]).is_some_and(|c| c.len() == 5) && is_separator(w[1]))
+        .position(|(i, w)| {
+            visible[i]
+                && visible[i + 1]
+                && cells(w[0]).is_some_and(|c| c.len() == 5)
+                && is_separator(w[1])
+        })
         .ok_or("no 5-column table found")?;
-    let end = lines[start + 2..].iter().position(|l| cells(l).is_none()).map_or(lines.len(), |n| start + 2 + n);
+    let end = lines[start + 2..]
+        .iter()
+        .position(|l| cells(l).is_none())
+        .map_or(lines.len(), |n| start + 2 + n);
     Ok((start, end, cells(lines[start]).unwrap()))
 }
 
@@ -163,7 +224,9 @@ fn parse_rows(lines: &[&str], first_line: usize) -> Result<Vec<Entry>, String> {
     let mut rows = vec![];
     for (i, raw) in lines.iter().enumerate() {
         let ln = first_line + i;
-        let c = cells(raw).filter(|c| c.len() == 5).ok_or(format!("line {ln}: expected 5 columns"))?;
+        let c = cells(raw)
+            .filter(|c| c.len() == 5)
+            .ok_or(format!("line {ln}: expected 5 columns"))?;
         if !valid_date(&c[0]) {
             return Err(format!("line {ln}: bad date `{}`", c[0]));
         }
@@ -175,7 +238,14 @@ fn parse_rows(lines: &[&str], first_line: usize) -> Result<Vec<Entry>, String> {
             Some(d) if !d.is_empty() => (d.to_string(), true),
             _ => (c[1].clone(), false),
         };
-        rows.push(Entry { date: c[0].clone(), desc, debit: amt(&c[2])?, credit: amt(&c[3])?, balance: amt(&c[4])?, bold });
+        rows.push(Entry {
+            date: c[0].clone(),
+            desc,
+            debit: amt(&c[2])?,
+            credit: amt(&c[3])?,
+            balance: amt(&c[4])?,
+            bold,
+        });
     }
     Ok(rows)
 }
@@ -247,7 +317,11 @@ fn eval_expr(s: &str) -> Result<i64, String> {
                 }
                 Some(c) if c.is_ascii_digit() || c == '.' => {
                     let start = self.i;
-                    while self.c.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == '.') {
+                    while self
+                        .c
+                        .get(self.i)
+                        .is_some_and(|c| c.is_ascii_digit() || *c == '.')
+                    {
                         self.i += 1;
                     }
                     let t: String = self.c[start..self.i].iter().collect();
@@ -258,7 +332,10 @@ fn eval_expr(s: &str) -> Result<i64, String> {
             }
         }
     }
-    let mut p = P { c: s.chars().collect(), i: 0 };
+    let mut p = P {
+        c: s.chars().collect(),
+        i: 0,
+    };
     let v = p.expr()?;
     if let Some(c) = p.peek() {
         return Err(format!("unexpected `{c}`"));
@@ -299,9 +376,12 @@ pub fn lint(rows: &[Entry]) -> Vec<String> {
         }
         bal += e.debit - e.credit;
         if e.balance != bal {
-            errs.push(format!("row {n}: balance {} should be {}", fmt_amount(e.balance), fmt_amount(bal)));
+            errs.push(format!(
+                "row {n}: balance {} should be {}",
+                fmt_amount(e.balance),
+                fmt_amount(bal)
+            ));
         }
-
     }
     errs
 }
@@ -313,7 +393,12 @@ pub fn recalc_diff(rows: &[Entry]) -> Vec<String> {
     for (i, e) in rows.iter().enumerate() {
         bal += e.debit - e.credit;
         if e.balance != bal {
-            out.push(format!("row {}: balance {} should be {}", i + 1, fmt_amount(e.balance), fmt_amount(bal)));
+            out.push(format!(
+                "row {}: balance {} should be {}",
+                i + 1,
+                fmt_amount(e.balance),
+                fmt_amount(bal)
+            ));
         }
     }
     out
@@ -352,35 +437,53 @@ pub fn account_name(account: &str) -> String {
 }
 
 pub fn ledger_id(title: &str) -> String {
-    title.to_lowercase().split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-")
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 /// Ignore Markdown fenced examples when identifying headings and tables.
 fn outside_fences(lines: &[&str]) -> Vec<bool> {
     let mut fence: Option<(char, usize)> = None;
-    lines.iter().map(|line| {
-        let text = line.trim_start();
-        let ch = text.chars().next().unwrap_or(' ');
-        let n = text.chars().take_while(|&c| c == ch).count();
-        if let Some((mark, size)) = fence {
-            if ch == mark && n >= size && text[n..].trim().is_empty() { fence = None; }
-            false
-        } else if (ch == '`' || ch == '~') && n >= 3 {
-            fence = Some((ch, n));
-            false
-        } else { true }
-    }).collect()
+    lines
+        .iter()
+        .map(|line| {
+            let text = line.trim_start();
+            let ch = text.chars().next().unwrap_or(' ');
+            let n = text.chars().take_while(|&c| c == ch).count();
+            if let Some((mark, size)) = fence {
+                if ch == mark && n >= size && text[n..].trim().is_empty() {
+                    fence = None;
+                }
+                false
+            } else if (ch == '`' || ch == '~') && n >= 3 {
+                fence = Some((ch, n));
+                false
+            } else {
+                true
+            }
+        })
+        .collect()
 }
 
 /// Named ledgers use level-two headings. Bounds include section prose but no siblings.
 fn sections(lines: &[&str]) -> Result<Vec<(String, String, usize, usize)>, String> {
     let visible = outside_fences(lines);
-    let headings: Vec<usize> = lines.iter().enumerate().filter_map(|(i, l)|
-        (visible[i] && (l.starts_with("## ") || l.starts_with("# "))).then_some(i)).collect();
+    let headings: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            (visible[i] && (l.starts_with("## ") || l.starts_with("# "))).then_some(i)
+        })
+        .collect();
     let mut result = Vec::new();
     for (n, &start) in headings.iter().enumerate() {
-        let Some(title) = lines[start].strip_prefix("## ") else { continue };
+        let Some(title) = lines[start].strip_prefix("## ") else {
+            continue;
+        };
         let end = headings.get(n + 1).copied().unwrap_or(lines.len());
         if let Ok((_, table_end, _)) = find_table(&lines[start..end]) {
             if find_table(&lines[start + table_end..end]).is_ok() {
@@ -388,7 +491,9 @@ fn sections(lines: &[&str]) -> Result<Vec<(String, String, usize, usize)>, Strin
             }
             let title = title.trim().trim_end_matches('#').trim();
             let id = ledger_id(title);
-            if id.is_empty() { return Err("ledger heading needs a name".into()); }
+            if id.is_empty() {
+                return Err("ledger heading needs a name".into());
+            }
             if result.iter().any(|(other, _, _, _)| other == &id) {
                 return Err(format!("duplicate ledger identifier `{id}`"));
             }
@@ -399,8 +504,13 @@ fn sections(lines: &[&str]) -> Result<Vec<(String, String, usize, usize)>, Strin
         let mut offset = 0;
         while let Ok((first, table_end, _)) = find_table(&lines[offset..]) {
             let first = offset + first;
-            if !result.iter().any(|(_, _, start, end)| first >= *start && first < *end) {
-                return Err("name every ledger with a ## heading before adding named ledgers".into());
+            if !result
+                .iter()
+                .any(|(_, _, start, end)| first >= *start && first < *end)
+            {
+                return Err(
+                    "name every ledger with a ## heading before adding named ledgers".into(),
+                );
             }
             offset += table_end;
         }
@@ -411,8 +521,10 @@ fn sections(lines: &[&str]) -> Result<Vec<(String, String, usize, usize)>, Strin
 pub fn ledger_tabs(account: &str) -> Result<Vec<(String, String)>, String> {
     let file = resolve(account_parts(account).0);
     let text = fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
-    Ok(sections(&text.lines().collect::<Vec<_>>())?.into_iter()
-        .map(|(id, title, _, _)| (format!("{file}:{id}"), title)).collect())
+    Ok(sections(&text.lines().collect::<Vec<_>>())?
+        .into_iter()
+        .map(|(id, title, _, _)| (format!("{file}:{id}"), title))
+        .collect())
 }
 
 /// Expand document references in section order, retaining explicit account selections.
@@ -424,15 +536,20 @@ pub fn expand_accounts(files: &[String]) -> Result<Vec<String>, String> {
             accounts.push(resolved);
         } else {
             let tabs = ledger_tabs(&resolved)?;
-            if tabs.is_empty() { accounts.push(resolved); }
-            else { accounts.extend(tabs.into_iter().map(|(id, _)| id)); }
+            if tabs.is_empty() {
+                accounts.push(resolved);
+            } else {
+                accounts.extend(tabs.into_iter().map(|(id, _)| id));
+            }
         }
     }
     // Repeated documents or explicit children must not be counted/recalculated twice.
     let mut seen = std::collections::HashSet::new();
     accounts.retain(|account| {
         let (path, id) = account_parts(account);
-        if id.is_none() { return true; } // Preserve legacy explicit file-list semantics.
+        if id.is_none() {
+            return true;
+        } // Preserve legacy explicit file-list semantics.
         let path = fs::canonicalize(path).unwrap_or_else(|_| Path::new(path).to_path_buf());
         seen.insert((path, id.map(str::to_string)))
     });
@@ -442,15 +559,24 @@ pub fn expand_accounts(files: &[String]) -> Result<Vec<String>, String> {
 /// A real ledger must parse and contain an entry; generic headers and fenced
 /// examples alone do not opt a document into automatic Git management.
 pub fn contains_ledger(file: &str) -> bool {
-    let Ok(tabs) = ledger_tabs(file) else { return false };
-    if tabs.is_empty() { return load(file).is_ok_and(|d| !d.rows.is_empty()); }
-    tabs.iter().any(|(account, _)| load(account).is_ok_and(|d| !d.rows.is_empty()))
+    let Ok(tabs) = ledger_tabs(file) else {
+        return false;
+    };
+    if tabs.is_empty() {
+        return load(file).is_ok_and(|d| !d.rows.is_empty());
+    }
+    tabs.iter()
+        .any(|(account, _)| load(account).is_ok_and(|d| !d.rows.is_empty()))
 }
 
 /// TUI document opening selects the first tab; CLI reads require a section name.
 pub fn first_account(account: &str) -> Result<String, String> {
-    if account_parts(account).1.is_some() { return Ok(resolve(account)); }
-    Ok(ledger_tabs(account)?.first().map_or_else(|| resolve(account), |(id, _)| id.clone()))
+    if account_parts(account).1.is_some() {
+        return Ok(resolve(account));
+    }
+    Ok(ledger_tabs(account)?
+        .first()
+        .map_or_else(|| resolve(account), |(id, _)| id.clone()))
 }
 
 /// `foo` resolves to `foo.md` when `foo` does not exist but `foo.md` does.
@@ -474,20 +600,42 @@ pub fn load(file: &str) -> Result<Doc, String> {
     let named = sections(&all_lines)?;
     let mut offset = 0;
     let lines = if let Some(id) = selected {
-        let (_, _, start, end) = named.iter().find(|(name, _, _, _)| name == id)
+        let (_, _, start, end) = named
+            .iter()
+            .find(|(name, _, _, _)| name == id)
             .ok_or_else(|| format!("{file}: no such ledger `{id}`"))?;
         offset = *start;
         all_lines[*start..*end].to_vec()
     } else if !named.is_empty() {
-        return Err(format!("{file}: select a ledger: {}", named.iter().map(|(id, _, _, _)| format!("{}:{id}", account_name(path))).collect::<Vec<_>>().join(", ")));
-    } else { all_lines.clone() };
+        return Err(format!(
+            "{file}: select a ledger: {}",
+            named
+                .iter()
+                .map(|(id, _, _, _)| format!("{}:{id}", account_name(path)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    } else {
+        all_lines.clone()
+    };
     // a marker inside the table would otherwise just end it, silently dropping rows
-    if all_lines.iter().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")) {
+    if all_lines
+        .iter()
+        .any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> "))
+    {
         return Err(format!("{file}: unresolved merge conflict"));
     }
     let (start, end, header) = find_table(&lines).map_err(|e| format!("{file}: {e}"))?;
-    let rows = parse_rows(&lines[start + 2..end], offset + start + 3).map_err(|e| format!("{file}: {e}"))?;
-    Ok(Doc { source_table: std::cell::RefCell::new(selected.map(|_| lines[start..end].join("\n"))), lines: lines.iter().map(|l| l.to_string()).collect(), start, end, header, rows })
+    let rows = parse_rows(&lines[start + 2..end], offset + start + 3)
+        .map_err(|e| format!("{file}: {e}"))?;
+    Ok(Doc {
+        source_table: std::cell::RefCell::new(selected.map(|_| lines[start..end].join("\n"))),
+        lines: lines.iter().map(|l| l.to_string()).collect(),
+        start,
+        end,
+        header,
+        rows,
+    })
 }
 
 /// Several accounts as one: their rows merged in date order (stable, so a day keeps
@@ -499,21 +647,43 @@ pub fn combine(files: &[String]) -> Result<Doc, String> {
     let mut header = vec![];
     for f in files {
         let doc = load(f)?;
-        let stem = if account_parts(f).1.is_some() { account_name(f) } else { Path::new(f).file_stem().map_or(f.clone(), |s| s.to_string_lossy().into_owned()) };
-        titles.push(doc.title().map_or(stem.clone(), |t| t[2..].trim().to_string()));
-        rows.extend(doc.rows.into_iter().map(|e| Entry { desc: format!("{stem}: {}", e.desc), ..e }));
+        let stem = if account_parts(f).1.is_some() {
+            account_name(f)
+        } else {
+            Path::new(f)
+                .file_stem()
+                .map_or(f.clone(), |s| s.to_string_lossy().into_owned())
+        };
+        titles.push(
+            doc.title()
+                .map_or(stem.clone(), |t| t[2..].trim().to_string()),
+        );
+        rows.extend(doc.rows.into_iter().map(|e| Entry {
+            desc: format!("{stem}: {}", e.desc),
+            ..e
+        }));
         if header.is_empty() {
             header = doc.header;
         }
     }
     rows.sort_by(|a: &Entry, b: &Entry| a.date.cmp(&b.date));
     recalc(&mut rows);
-    Ok(Doc { source_table: Default::default(), lines: vec![format!("# {}", titles.join(" + "))], start: 1, end: 1, header, rows })
+    Ok(Doc {
+        source_table: Default::default(),
+        lines: vec![format!("# {}", titles.join(" + "))],
+        start: 1,
+        end: 1,
+        header,
+        rows,
+    })
 }
 
 impl Doc {
     pub fn title(&self) -> Option<&str> {
-        self.lines.iter().find(|l| l.starts_with("# ") || l.starts_with("## ")).map(|l| l.as_str())
+        self.lines
+            .iter()
+            .find(|l| l.starts_with("# ") || l.starts_with("## "))
+            .map(|l| l.as_str())
     }
 
     pub fn save(&self, file: &str) -> Result<(), String> {
@@ -527,12 +697,21 @@ impl Doc {
             let raw: Vec<&str> = text.split_inclusive('\n').collect();
             let lines: Vec<&str> = text.lines().collect();
             let named = sections(&lines)?;
-            let (_, _, start, end) = named.iter().find(|(name, _, _, _)| name == id)
+            let (_, _, start, end) = named
+                .iter()
+                .find(|(name, _, _, _)| name == id)
                 .ok_or_else(|| format!("{file}: no such ledger"))?;
             let (table_start, table_end, _) = find_table(&lines[*start..*end])?;
             let current = lines[start + table_start..start + table_end].join("\n");
-            if self.source_table.borrow().as_ref().is_some_and(|previous| previous != &current) {
-                return Err(format!("{file}: ledger changed on disk; reload before saving"));
+            if self
+                .source_table
+                .borrow()
+                .as_ref()
+                .is_some_and(|previous| previous != &current)
+            {
+                return Err(format!(
+                    "{file}: ledger changed on disk; reload before saving"
+                ));
             }
             let rendered = render(&self.header, &self.rows);
             let mut out = raw[..start + table_start].concat();
@@ -591,12 +770,20 @@ pub fn sync_pending(dir: &Path, msg: &str, push: bool) -> Result<(Vec<String>, S
     }
     let mut note = String::new();
     if !pending.is_empty() {
-        let msg = if msg.trim().is_empty() { default_commit_message(&pending) } else { msg.trim().to_string() };
+        let msg = if msg.trim().is_empty() {
+            default_commit_message(&pending)
+        } else {
+            msg.trim().to_string()
+        };
         if git::commit_all(dir, &msg)? {
             note = format!("committed: {msg}; ");
         }
     }
-    note += &if push { git::push(dir) } else { "automatic push disabled".into() };
+    note += &if push {
+        git::push(dir)
+    } else {
+        "automatic push disabled".into()
+    };
     Ok((pending, note))
 }
 
@@ -630,10 +817,29 @@ pub fn entry_what(debit: i64, credit: i64, desc: &str) -> String {
 /// Add the entry in date order: at the end, or, dated before the last row, after the
 /// last row on or before its date (a payment or a note recorded late). The balances
 /// from there on are recomputed. Returns its 0-based row.
-pub fn add_entry(rows: &mut Vec<Entry>, date: String, debit: i64, credit: i64, desc: String) -> Result<usize, String> {
+pub fn add_entry(
+    rows: &mut Vec<Entry>,
+    date: String,
+    debit: i64,
+    credit: i64,
+    desc: String,
+) -> Result<usize, String> {
     check_entry(&date, debit, credit, &desc)?;
-    let i = rows.iter().rposition(|e| e.date <= date).map_or(0, |i| i + 1);
-    rows.insert(i, Entry { date, desc, debit, credit, balance: 0, bold: false });
+    let i = rows
+        .iter()
+        .rposition(|e| e.date <= date)
+        .map_or(0, |i| i + 1);
+    rows.insert(
+        i,
+        Entry {
+            date,
+            desc,
+            debit,
+            credit,
+            balance: 0,
+            bold: false,
+        },
+    );
     recalc(rows);
     Ok(i)
 }
@@ -644,39 +850,84 @@ pub fn edited_position(rows: &[Entry], i: usize, date: &str) -> usize {
     if rows[i].date == date {
         i
     } else {
-        rows.iter().enumerate().filter(|(j, _)| *j != i)
-            .take_while(|(_, e)| e.date.as_str() <= date).count()
+        rows.iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .take_while(|(_, e)| e.date.as_str() <= date)
+            .count()
     }
 }
 
 /// Replace row `i` (0-based), repositioning it when the date changes.
 /// Preserves the flag, recomputes balances, and returns the new index.
-pub fn edit_entry(rows: &mut Vec<Entry>, i: usize, date: String, debit: i64, credit: i64, desc: String) -> Result<usize, String> {
+pub fn edit_entry(
+    rows: &mut Vec<Entry>,
+    i: usize,
+    date: String,
+    debit: i64,
+    credit: i64,
+    desc: String,
+) -> Result<usize, String> {
     if i >= rows.len() {
         return Err(format!("row {}: no such row", i + 1));
     }
     check_entry(&date, debit, credit, &desc)?;
     let j = edited_position(rows, i, &date);
     let bold = rows.remove(i).bold;
-    rows.insert(j, Entry { date, desc, debit, credit, balance: 0, bold });
+    rows.insert(
+        j,
+        Entry {
+            date,
+            desc,
+            debit,
+            credit,
+            balance: 0,
+            bold,
+        },
+    );
     recalc(rows);
     Ok(j)
 }
 
 /// Insert a new row right below row `i` (0-based). Its date has to keep the order with
 /// rows `i` and `i + 1`.
-pub fn insert_entry(rows: &mut Vec<Entry>, i: usize, date: String, debit: i64, credit: i64, desc: String) -> Result<(), String> {
+pub fn insert_entry(
+    rows: &mut Vec<Entry>,
+    i: usize,
+    date: String,
+    debit: i64,
+    credit: i64,
+    desc: String,
+) -> Result<(), String> {
     if i >= rows.len() {
         return Err(format!("row {}: no such row", i + 1));
     }
     check_entry(&date, debit, credit, &desc)?;
     if date < rows[i].date {
-        return Err(format!("date {date} is before row {} ({})", i + 1, rows[i].date));
+        return Err(format!(
+            "date {date} is before row {} ({})",
+            i + 1,
+            rows[i].date
+        ));
     }
     if i + 1 < rows.len() && date > rows[i + 1].date {
-        return Err(format!("date {date} is after row {} ({})", i + 2, rows[i + 1].date));
+        return Err(format!(
+            "date {date} is after row {} ({})",
+            i + 2,
+            rows[i + 1].date
+        ));
     }
-    rows.insert(i + 1, Entry { date, desc, debit, credit, balance: 0, bold: false });
+    rows.insert(
+        i + 1,
+        Entry {
+            date,
+            desc,
+            debit,
+            credit,
+            balance: 0,
+            bold: false,
+        },
+    );
     recalc(rows);
     Ok(())
 }
@@ -688,7 +939,9 @@ pub fn move_entry(rows: &mut [Entry], i: usize, up: bool) -> Result<usize, Strin
         return Err(format!("row {}: no such row", i + 1));
     }
     let j = match up {
-        true => i.checked_sub(1).ok_or(format!("row {}: already first", i + 1))?,
+        true => i
+            .checked_sub(1)
+            .ok_or(format!("row {}: already first", i + 1))?,
         false if i + 1 < rows.len() => i + 1,
         false => return Err(format!("row {}: already last", i + 1)),
     };
@@ -754,7 +1007,8 @@ pub mod tests {
     fn named_saves_preserve_siblings_and_reject_stale_target_changes() {
         let file = std::env::temp_dir().join(format!("mdl-shared-save-{}.md", std::process::id()));
         let table = "| Date | Description | Debit | Credit | Balance |\n|---|---|---:|---:|---:|\n| 2026-10-01 | Opening | 100 | | 100 |\n";
-        let text = format!("# USD\n\n## Checking\n\n{table}\n## Savings\n\n{table}\nKeep this footer.\n");
+        let text =
+            format!("# USD\n\n## Checking\n\n{table}\n## Savings\n\n{table}\nKeep this footer.\n");
         fs::write(&file, &text).unwrap();
         let checking = format!("{}:checking", file.display());
         let savings = format!("{}:savings", file.display());
@@ -763,16 +1017,35 @@ pub mod tests {
         let mut stale = load(&checking).unwrap();
         add_entry(&mut a.rows, "2026-10-02".into(), 2000, 0, "Deposit".into()).unwrap();
         a.save(&checking).unwrap();
-        add_entry(&mut b.rows, "2026-10-02".into(), 0, 1000, "Withdrawal".into()).unwrap();
+        add_entry(
+            &mut b.rows,
+            "2026-10-02".into(),
+            0,
+            1000,
+            "Withdrawal".into(),
+        )
+        .unwrap();
         b.save(&savings).unwrap();
-        add_entry(&mut a.rows, "2026-10-03".into(), 500, 0, "Another deposit".into()).unwrap();
+        add_entry(
+            &mut a.rows,
+            "2026-10-03".into(),
+            500,
+            0,
+            "Another deposit".into(),
+        )
+        .unwrap();
         a.save(&checking).unwrap();
         assert_eq!(balance(&load(&checking).unwrap().rows), 12500);
         assert_eq!(balance(&load(&savings).unwrap().rows), 9000);
-        assert!(fs::read_to_string(&file).unwrap().ends_with("Keep this footer.\n"));
+        assert!(fs::read_to_string(&file)
+            .unwrap()
+            .ends_with("Keep this footer.\n"));
         let before = fs::read_to_string(&file).unwrap();
         add_entry(&mut stale.rows, "2026-10-03".into(), 1, 0, "Stale".into()).unwrap();
-        assert!(stale.save(&checking).unwrap_err().contains("changed on disk"));
+        assert!(stale
+            .save(&checking)
+            .unwrap_err()
+            .contains("changed on disk"));
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
         fs::remove_file(file).unwrap();
     }
@@ -780,26 +1053,81 @@ pub mod tests {
     #[test]
     fn notes_have_no_amount() {
         let mut rows = load_str(DOC).1;
-        add_entry(&mut rows, "2026-09-06".into(), 0, 0, "Arqueo: coincide con el banco".into()).unwrap();
-        assert_eq!((rows.len(), rows[3].debit, rows[3].credit, rows[3].balance), (4, 0, 0, 7000));
+        add_entry(
+            &mut rows,
+            "2026-09-06".into(),
+            0,
+            0,
+            "Arqueo: coincide con el banco".into(),
+        )
+        .unwrap();
+        assert_eq!(
+            (rows.len(), rows[3].debit, rows[3].credit, rows[3].balance),
+            (4, 0, 0, 7000)
+        );
         assert!(lint(&rows).is_empty());
         // rendered with empty amount cells, and read back as such
-        let header: Vec<String> = ["Fecha", "Descripción", "Debe", "Haber", "Saldo"].iter().map(|s| s.to_string()).collect();
+        let header: Vec<String> = ["Fecha", "Descripción", "Debe", "Haber", "Saldo"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let text = render(&header, &rows);
-        assert!(text.contains("| 2026-09-06 | Arqueo: coincide con el banco |        |       |  70.00 |"));
+        assert!(text
+            .contains("| 2026-09-06 | Arqueo: coincide con el banco |        |       |  70.00 |"));
         let again = parse_rows(&text.lines().skip(2).collect::<Vec<_>>(), 3).unwrap();
-        assert_eq!((again[3].debit, again[3].credit, again[3].balance), (0, 0, 7000));
+        assert_eq!(
+            (again[3].debit, again[3].credit, again[3].balance),
+            (0, 0, 7000)
+        );
         // an edit can turn a payment into a note and back; both amounts is still refused
-        edit_entry(&mut rows, 2, "2026-09-05".into(), 0, 0, "Pago proveedor (anulado)".into()).unwrap();
+        edit_entry(
+            &mut rows,
+            2,
+            "2026-09-05".into(),
+            0,
+            0,
+            "Pago proveedor (anulado)".into(),
+        )
+        .unwrap();
         assert_eq!((rows[2].balance, rows[3].balance), (15000, 15000));
-        assert!(edit_entry(&mut rows, 2, "2026-09-05".into(), 1, 1, "x".into()).unwrap_err().contains("one positive amount"));
+        assert!(
+            edit_entry(&mut rows, 2, "2026-09-05".into(), 1, 1, "x".into())
+                .unwrap_err()
+                .contains("one positive amount")
+        );
         // a late entry slots in after the rows on or before its date; balances follow
         let mut rows = load_str(DOC).1;
-        assert_eq!(add_entry(&mut rows, "2026-09-03".into(), 0, 0, "Mismo día, después".into()).unwrap(), 2);
-        assert_eq!(add_entry(&mut rows, "2026-09-02".into(), 0, 1000, "Antes".into()).unwrap(), 1);
-        assert_eq!(add_entry(&mut rows, "2020-01-01".into(), 0, 0, "Primera".into()).unwrap(), 0);
+        assert_eq!(
+            add_entry(
+                &mut rows,
+                "2026-09-03".into(),
+                0,
+                0,
+                "Mismo día, después".into()
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            add_entry(&mut rows, "2026-09-02".into(), 0, 1000, "Antes".into()).unwrap(),
+            1
+        );
+        assert_eq!(
+            add_entry(&mut rows, "2020-01-01".into(), 0, 0, "Primera".into()).unwrap(),
+            0
+        );
         let got: Vec<(&str, i64)> = rows.iter().map(|e| (e.desc.as_str(), e.balance)).collect();
-        assert_eq!(got, [("Primera", 0), ("Saldo inicial", 0), ("Antes", -1000), ("Venta mostrador", 14000), ("Mismo día, después", 14000), ("Pago proveedor", 6000)]);
+        assert_eq!(
+            got,
+            [
+                ("Primera", 0),
+                ("Saldo inicial", 0),
+                ("Antes", -1000),
+                ("Venta mostrador", 14000),
+                ("Mismo día, después", 14000),
+                ("Pago proveedor", 6000)
+            ]
+        );
         assert!(lint(&rows).is_empty());
         assert_eq!(entry_what(0, 0, "a"), "note a");
         assert_eq!(entry_what(150, 0, "a"), "debit 1.50 a");
@@ -846,7 +1174,10 @@ pub mod tests {
         assert!(add_entry(&mut rows, "2026-09-06".into(), 0, 0, "".into()).is_err()); // a note still needs its text
         assert!(add_entry(&mut rows, "2026-09-06".into(), 5, 5, "x".into()).is_err());
         assert!(add_entry(&mut rows, "2026-09-06".into(), 500, 0, "".into()).is_err());
-        assert_eq!(add_entry(&mut rows, "2026-09-06".into(), 500, 0, "x".into()).unwrap(), 3);
+        assert_eq!(
+            add_entry(&mut rows, "2026-09-06".into(), 500, 0, "x".into()).unwrap(),
+            3
+        );
         assert_eq!(balance(&rows), 7500);
         let again = rows;
 
@@ -859,11 +1190,38 @@ pub mod tests {
     #[test]
     fn recalc_dry_run() {
         let mut rows = vec![
-            Entry { date: "2026-09-01".into(), desc: "a".into(), debit: 100, credit: 0, balance: 100, bold: false },
-            Entry { date: "2026-09-02".into(), desc: "b".into(), debit: 0, credit: 30, balance: 80, bold: false },
-            Entry { date: "2026-09-03".into(), desc: "c".into(), debit: 0, credit: 0, balance: 80, bold: false },
+            Entry {
+                date: "2026-09-01".into(),
+                desc: "a".into(),
+                debit: 100,
+                credit: 0,
+                balance: 100,
+                bold: false,
+            },
+            Entry {
+                date: "2026-09-02".into(),
+                desc: "b".into(),
+                debit: 0,
+                credit: 30,
+                balance: 80,
+                bold: false,
+            },
+            Entry {
+                date: "2026-09-03".into(),
+                desc: "c".into(),
+                debit: 0,
+                credit: 0,
+                balance: 80,
+                bold: false,
+            },
         ];
-        assert_eq!(recalc_diff(&rows), ["row 2: balance 0.80 should be 0.70", "row 3: balance 0.80 should be 0.70"]);
+        assert_eq!(
+            recalc_diff(&rows),
+            [
+                "row 2: balance 0.80 should be 0.70",
+                "row 3: balance 0.80 should be 0.70"
+            ]
+        );
         recalc(&mut rows);
         assert!(recalc_diff(&rows).is_empty());
     }
@@ -881,7 +1239,13 @@ pub mod tests {
         assert_eq!(p("this 3"), Ok(m("2025-12", "2026-02"))); // ends with the current month
         assert_eq!(p("2026-09"), Ok(m("2026-09", "2026-09")));
         assert_eq!(p("2026-07 2026-09"), Ok(m("2026-07", "2026-09")));
-        assert!(p("2026-13").is_err() && p("2026-09 2026-07").is_err() && p("last 0").is_err() && p("last x").is_err() && p("this 0").is_err());
+        assert!(
+            p("2026-13").is_err()
+                && p("2026-09 2026-07").is_err()
+                && p("last 0").is_err()
+                && p("last x").is_err()
+                && p("this 0").is_err()
+        );
         assert_eq!(month_add("2026-01", 11), "2026-12");
         assert_eq!(month_add("2026-01", 12), "2027-01");
         assert_eq!(period_label("2026-09", "2026-09"), "2026-09");
@@ -890,12 +1254,22 @@ pub mod tests {
         // September has everything: the opening row carries the balance before it, 0
         let d = scoped(doc, &m("2026-09", "2026-09"));
         assert_eq!(d.rows.len(), 23);
-        assert_eq!((d.rows[0].date.as_str(), d.rows[0].desc.as_str(), d.rows[0].balance), ("2026-09-01", "Balance", 0));
+        assert_eq!(
+            (
+                d.rows[0].date.as_str(),
+                d.rows[0].desc.as_str(),
+                d.rows[0].balance
+            ),
+            ("2026-09-01", "Balance", 0)
+        );
         assert_eq!(d.rows[22].desc, "Coffee");
         // a later month: nothing but the opening row with the closing balance
         let d = scoped(load("cash.md").unwrap(), &m("2026-10", "2026-12"));
         assert_eq!(d.rows.len(), 1);
-        assert_eq!((d.rows[0].date.as_str(), d.rows[0].balance), ("2026-10-01", 33165));
+        assert_eq!(
+            (d.rows[0].date.as_str(), d.rows[0].balance),
+            ("2026-10-01", 33165)
+        );
         assert_eq!(render(&d.header, &d.rows).lines().count(), 3);
         // the whole ledger untouched without a period
         assert_eq!(scoped(load("cash.md").unwrap(), &None).rows.len(), 22);
@@ -903,9 +1277,30 @@ pub mod tests {
 
     fn sample() -> Vec<Entry> {
         vec![
-            Entry { date: "2026-09-01".into(), desc: "a".into(), debit: 100, credit: 0, balance: 100, bold: false },
-            Entry { date: "2026-09-03".into(), desc: "b".into(), debit: 0, credit: 30, balance: 70, bold: false },
-            Entry { date: "2026-09-05".into(), desc: "c".into(), debit: 10, credit: 0, balance: 80, bold: false },
+            Entry {
+                date: "2026-09-01".into(),
+                desc: "a".into(),
+                debit: 100,
+                credit: 0,
+                balance: 100,
+                bold: false,
+            },
+            Entry {
+                date: "2026-09-03".into(),
+                desc: "b".into(),
+                debit: 0,
+                credit: 30,
+                balance: 70,
+                bold: false,
+            },
+            Entry {
+                date: "2026-09-05".into(),
+                desc: "c".into(),
+                debit: 10,
+                credit: 0,
+                balance: 80,
+                bold: false,
+            },
         ]
     }
 
@@ -916,10 +1311,24 @@ pub mod tests {
         assert_eq!(row_index("0", 3).unwrap_err(), "row 0: no such row (1..=3)");
         assert_eq!(row_index("x", 3).unwrap_err(), "bad row `x`");
         assert!(edit_entry(&mut rows, 1, "2026-09-04".into(), 0, 50, "b2".into()).is_ok());
-        assert_eq!((rows[1].date.as_str(), rows[1].credit, rows[2].balance), ("2026-09-04", 50, 60));
-        assert_eq!(edit_entry(&mut rows, 5, "2026-09-04".into(), 0, 50, "b2".into()).unwrap_err(), "row 6: no such row");
+        assert_eq!(
+            (rows[1].date.as_str(), rows[1].credit, rows[2].balance),
+            ("2026-09-04", 50, 60)
+        );
+        assert_eq!(
+            edit_entry(&mut rows, 5, "2026-09-04".into(), 0, 50, "b2".into()).unwrap_err(),
+            "row 6: no such row"
+        );
         let e = delete_entry(&mut rows, 0).unwrap();
-        assert_eq!((e.desc.as_str(), rows.len(), rows[0].balance, rows[1].balance), ("a", 2, -50, -40));
+        assert_eq!(
+            (
+                e.desc.as_str(),
+                rows.len(),
+                rows[0].balance,
+                rows[1].balance
+            ),
+            ("a", 2, -50, -40)
+        );
         assert!(delete_entry(&mut rows, 2).is_err());
     }
 
@@ -927,37 +1336,72 @@ pub mod tests {
     fn editing_dates_repositions_and_preserves_flags() {
         let mut rows = sample();
         rows[1].bold = true;
-        assert_eq!(edit_entry(&mut rows, 1, "2026-08-31".into(), 0, 30, "b".into()).unwrap(), 0);
-        assert_eq!(rows.iter().map(|e| e.balance).collect::<Vec<_>>(), [-30, 70, 80]);
+        assert_eq!(
+            edit_entry(&mut rows, 1, "2026-08-31".into(), 0, 30, "b".into()).unwrap(),
+            0
+        );
+        assert_eq!(
+            rows.iter().map(|e| e.balance).collect::<Vec<_>>(),
+            [-30, 70, 80]
+        );
         assert!(rows[0].bold);
-        assert_eq!(edit_entry(&mut rows, 0, "2026-09-06".into(), 0, 30, "b".into()).unwrap(), 2);
-        assert_eq!(rows.iter().map(|e| e.balance).collect::<Vec<_>>(), [100, 110, 80]);
+        assert_eq!(
+            edit_entry(&mut rows, 0, "2026-09-06".into(), 0, 30, "b".into()).unwrap(),
+            2
+        );
+        assert_eq!(
+            rows.iter().map(|e| e.balance).collect::<Vec<_>>(),
+            [100, 110, 80]
+        );
         assert!(rows[2].bold);
         // A changed date follows existing entries on that day.
-        assert_eq!(edit_entry(&mut rows, 2, "2026-09-01".into(), 0, 30, "b".into()).unwrap(), 1);
+        assert_eq!(
+            edit_entry(&mut rows, 2, "2026-09-01".into(), 0, 30, "b".into()).unwrap(),
+            1
+        );
         // An unchanged date retains the ordering within the day.
-        assert_eq!(edit_entry(&mut rows, 0, "2026-09-01".into(), 120, 0, "a".into()).unwrap(), 0);
-        assert_eq!(rows.iter().map(|e| e.balance).collect::<Vec<_>>(), [120, 90, 100]);
+        assert_eq!(
+            edit_entry(&mut rows, 0, "2026-09-01".into(), 120, 0, "a".into()).unwrap(),
+            0
+        );
+        assert_eq!(
+            rows.iter().map(|e| e.balance).collect::<Vec<_>>(),
+            [120, 90, 100]
+        );
         let before = rows.clone();
         assert!(edit_entry(&mut rows, 1, "invalid".into(), 0, 30, "b".into()).is_err());
         assert_eq!(rows.len(), before.len());
         for (a, b) in rows.iter().zip(&before) {
-            assert_eq!((&a.date, &a.desc, a.debit, a.credit, a.balance, a.bold),
-                (&b.date, &b.desc, b.debit, b.credit, b.balance, b.bold));
+            assert_eq!(
+                (&a.date, &a.desc, a.debit, a.credit, a.balance, a.bold),
+                (&b.date, &b.desc, b.debit, b.credit, b.balance, b.bold)
+            );
         }
     }
 
     #[test]
     fn moving_adopts_the_day() {
         let mut rows = sample();
-        assert_eq!(move_entry(&mut rows, 0, true).unwrap_err(), "row 1: already first");
-        assert_eq!(move_entry(&mut rows, 2, false).unwrap_err(), "row 3: already last");
+        assert_eq!(
+            move_entry(&mut rows, 0, true).unwrap_err(),
+            "row 1: already first"
+        );
+        assert_eq!(
+            move_entry(&mut rows, 2, false).unwrap_err(),
+            "row 3: already last"
+        );
         // c (09-05) moves up above b (09-03): it becomes 09-03, order holds, balances follow
         assert_eq!(move_entry(&mut rows, 2, true).unwrap(), 1);
         let dates: Vec<&str> = rows.iter().map(|e| e.date.as_str()).collect();
         assert_eq!(dates, ["2026-09-01", "2026-09-03", "2026-09-03"]);
-        assert_eq!(rows.iter().map(|e| e.desc.as_str()).collect::<Vec<_>>(), ["a", "c", "b"]);
-        assert_eq!(rows.iter().map(|e| e.balance).collect::<Vec<_>>(), [100, 110, 80]);
+        assert_eq!(
+            rows.iter().map(|e| e.desc.as_str()).collect::<Vec<_>>(),
+            ["a", "c", "b"]
+        );
+        assert_eq!(
+            rows.iter().map(|e| e.balance).collect::<Vec<_>>(),
+            [100, 110, 80]
+        );
         assert!(lint(&rows).is_empty());
         // same day: date untouched
         assert_eq!(move_entry(&mut rows, 1, false).unwrap(), 2);
@@ -971,7 +1415,10 @@ pub mod tests {
         let lines: Vec<&str> = doc.lines().collect();
         let (s, e, header) = find_table(&lines).unwrap();
         let rows = parse_rows(&lines[s + 2..e], s + 3).unwrap();
-        assert_eq!((rows[1].desc.as_str(), rows[1].bold, rows[0].bold), ("Venta mostrador", true, false));
+        assert_eq!(
+            (rows[1].desc.as_str(), rows[1].bold, rows[0].bold),
+            ("Venta mostrador", true, false)
+        );
         assert!(render(&header, &rows).contains("| **Venta mostrador** |"));
         let j = render_json(None, &rows);
         assert!(j.contains("\"description\": \"Venta mostrador\", \"debit\": 150.00, \"credit\": 0.00, \"balance\": 150.00, \"bold\": true}"));
@@ -979,8 +1426,16 @@ pub mod tests {
         let c = render_csv(&header, &rows);
         assert!(c.starts_with(&(header.join(",") + "\n")), "{c}");
         assert!(c.contains(",Venta mostrador,150.00,0.00,150.00\n"), "{c}");
-        let quoted = vec![Entry { date: "2026-09-01".into(), desc: "a, \"b\"\nc".into(), debit: 1, credit: 0, balance: 1, bold: false }];
-        assert!(render_csv(&header, &quoted).ends_with("2026-09-01,\"a, \"\"b\"\"\nc\",0.01,0.00,0.01\n"));
+        let quoted = vec![Entry {
+            date: "2026-09-01".into(),
+            desc: "a, \"b\"\nc".into(),
+            debit: 1,
+            credit: 0,
+            balance: 1,
+            bold: false,
+        }];
+        assert!(render_csv(&header, &quoted)
+            .ends_with("2026-09-01,\"a, \"\"b\"\"\nc\",0.01,0.00,0.01\n"));
         // `**` alone or empty is a literal description, not a flag
         let odd = DOC.replace("| Venta mostrador |", "| **** |");
         let lines: Vec<&str> = odd.lines().collect();
@@ -1001,7 +1456,10 @@ pub mod tests {
         assert!(l[n - 3].0.starts_with("├──────") && l[n - 3].0.ends_with("┤"));
         let d: i64 = rows.iter().map(|e| e.debit).sum();
         let c: i64 = rows.iter().map(|e| e.credit).sum();
-        assert!(l[n - 2].0.contains(&format!(" {} │", fmt_amount(d))) && l[n - 2].0.contains(&format!(" {} │", fmt_amount(c))));
+        assert!(
+            l[n - 2].0.contains(&format!(" {} │", fmt_amount(d)))
+                && l[n - 2].0.contains(&format!(" {} │", fmt_amount(c)))
+        );
         assert!(l[n - 2].1.is_none());
         assert!(l[n - 1].0.starts_with("└──────") && l[n - 1].0.ends_with("┘"));
     }
@@ -1032,24 +1490,43 @@ pub mod tests {
         rows[1].desc = "#10/0 historical description".into();
         rows[2].desc = "#1000*40.50 exchange".into();
         assert!(lint(&rows).is_empty());
-
     }
 
     /// A `|` in a description is written `\|` and read back as a pipe; the cell count
     /// is unaffected either way.
     #[test]
     fn pipes_in_descriptions_round_trip() {
-        let header: Vec<String> = ["Date", "Description", "Debit", "Credit", "Balance"].iter().map(|s| s.to_string()).collect();
+        let header: Vec<String> = ["Date", "Description", "Debit", "Credit", "Balance"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let rows = vec![
-            Entry { date: "2026-09-01".into(), desc: "A | B corp".into(), debit: 100, credit: 0, balance: 100, bold: false },
-            Entry { date: "2026-09-02".into(), desc: "x|y|z".into(), debit: 0, credit: 50, balance: 50, bold: true },
+            Entry {
+                date: "2026-09-01".into(),
+                desc: "A | B corp".into(),
+                debit: 100,
+                credit: 0,
+                balance: 100,
+                bold: false,
+            },
+            Entry {
+                date: "2026-09-02".into(),
+                desc: "x|y|z".into(),
+                debit: 0,
+                credit: 50,
+                balance: 50,
+                bold: true,
+            },
         ];
         let text = render(&header, &rows);
         assert!(text.contains("| A \\| B corp |"), "{text}");
         assert!(text.contains("| **x\\|y\\|z** |"), "{text}");
         let (h, back) = load_str(&text);
         assert_eq!(h, header);
-        assert_eq!((back[0].desc.as_str(), back[1].desc.as_str(), back[1].bold), ("A | B corp", "x|y|z", true));
+        assert_eq!(
+            (back[0].desc.as_str(), back[1].desc.as_str(), back[1].bold),
+            ("A | B corp", "x|y|z", true)
+        );
         assert_eq!(cells("| a \\| b | c |").unwrap(), ["a | b", "c"]);
         assert_eq!(cells("| a \\ b | c |").unwrap(), ["a \\ b", "c"]); // a backslash alone is text
         assert!(lint(&back).is_empty());
@@ -1058,11 +1535,25 @@ pub mod tests {
     #[test]
     fn insert_below() {
         let mut rows = load("cash.md").unwrap().rows;
-        assert_eq!(insert_entry(&mut rows, 1, "2026-09-01".into(), 100, 0, "x".into()).unwrap_err(), "date 2026-09-01 is before row 2 (2026-09-02)");
-        assert_eq!(insert_entry(&mut rows, 1, "2026-09-04".into(), 100, 0, "x".into()).unwrap_err(), "date 2026-09-04 is after row 3 (2026-09-03)");
+        assert_eq!(
+            insert_entry(&mut rows, 1, "2026-09-01".into(), 100, 0, "x".into()).unwrap_err(),
+            "date 2026-09-01 is before row 2 (2026-09-02)"
+        );
+        assert_eq!(
+            insert_entry(&mut rows, 1, "2026-09-04".into(), 100, 0, "x".into()).unwrap_err(),
+            "date 2026-09-04 is after row 3 (2026-09-03)"
+        );
         assert!(insert_entry(&mut rows, 30, "2026-09-03".into(), 100, 0, "x".into()).is_err());
         insert_entry(&mut rows, 1, "2026-09-02".into(), 1000, 0, "Extra".into()).unwrap();
-        assert_eq!((rows.len(), rows[2].desc.as_str(), rows[2].balance, rows[3].balance), (23, "Extra", 16000, 14800));
+        assert_eq!(
+            (
+                rows.len(),
+                rows[2].desc.as_str(),
+                rows[2].balance,
+                rows[3].balance
+            ),
+            (23, "Extra", 16000, 14800)
+        );
         // the last row takes any later date
         insert_entry(&mut rows, 22, "2026-12-31".into(), 0, 50, "y".into()).unwrap();
         assert_eq!((rows.len(), rows[23].balance), (24, 34115));
@@ -1072,10 +1563,25 @@ pub mod tests {
     fn commit_messages() {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(default_commit_message(&v(&[])), "mdl: no changes");
-        assert_eq!(default_commit_message(&v(&["cash/ABC.md"])), "mdl: update cash/ABC");
-        assert_eq!(default_commit_message(&v(&["cash/ABC.md", "bank/XYZ.md"])), "mdl: update 2 accounts: cash/ABC, bank/XYZ");
-        assert_eq!(default_commit_message(&v(&["cash/ABC.md", "notes.txt", "bank/XYZ.md"])), "mdl: update 2 accounts: cash/ABC, bank/XYZ");
-        assert_eq!(default_commit_message(&v(&["notes.txt"])), "mdl: update notes.txt");
-        assert_eq!(default_commit_message(&v(&["a.txt", "b.txt"])), "mdl: update 2 files");
+        assert_eq!(
+            default_commit_message(&v(&["cash/ABC.md"])),
+            "mdl: update cash/ABC"
+        );
+        assert_eq!(
+            default_commit_message(&v(&["cash/ABC.md", "bank/XYZ.md"])),
+            "mdl: update 2 accounts: cash/ABC, bank/XYZ"
+        );
+        assert_eq!(
+            default_commit_message(&v(&["cash/ABC.md", "notes.txt", "bank/XYZ.md"])),
+            "mdl: update 2 accounts: cash/ABC, bank/XYZ"
+        );
+        assert_eq!(
+            default_commit_message(&v(&["notes.txt"])),
+            "mdl: update notes.txt"
+        );
+        assert_eq!(
+            default_commit_message(&v(&["a.txt", "b.txt"])),
+            "mdl: update 2 files"
+        );
     }
 }

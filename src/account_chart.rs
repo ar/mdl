@@ -128,8 +128,12 @@ fn nodes(
         let mut history = Vec::new();
         let amount = if let Some(file) = &item.file {
             let path = resolve(&base.join(file).to_string_lossy());
-            let canonical = fs::canonicalize(crate::ledger::account_parts(&path).0).map_err(|e| format!("{path}: {e}"))?;
-            if !seen.insert((canonical, crate::ledger::account_parts(&path).1.map(str::to_string))) {
+            let canonical = fs::canonicalize(crate::ledger::account_parts(&path).0)
+                .map_err(|e| format!("{path}: {e}"))?;
+            if !seen.insert((
+                canonical,
+                crate::ledger::account_parts(&path).1.map(str::to_string),
+            )) {
                 return Err(format!("line {}: duplicate account `{file}`", item.line));
             }
             history = load(&path)?.rows;

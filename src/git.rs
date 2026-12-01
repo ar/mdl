@@ -19,14 +19,24 @@ pub enum State {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new("git").arg("-C").arg(dir).arg("--literal-pathspecs").args(args).output().map_err(|e| format!("cannot run git: {e}"))
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .arg("--literal-pathspecs")
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run git: {e}"))
 }
 
 /// Run git, failing with its stderr; returns trimmed stdout.
 fn git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = git(dir, args)?;
     if !out.status.success() {
-        return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -39,19 +49,28 @@ fn rev(dir: &Path, what: &str) -> Option<String> {
 }
 
 pub fn is_repo(dir: &Path) -> bool {
-    git(dir, &["rev-parse", "--git-dir"]).map(|o| o.status.success()).unwrap_or(false)
+    git(dir, &["rev-parse", "--git-dir"])
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 /// Only accounts inside this working tree and this working directory participate
 /// in its Git operations. Resolve symlinks before checking the boundary.
 pub fn account_in_tree(dir: &Path, file: &str) -> bool {
-    let (Ok(dir), Ok(file)) = (dir.canonicalize(), Path::new(file).canonicalize()) else { return false };
+    let (Ok(dir), Ok(file)) = (dir.canonicalize(), Path::new(file).canonicalize()) else {
+        return false;
+    };
     if !file.starts_with(&dir) {
         return false;
     }
-    let Some(parent) = file.parent() else { return false };
-    let root = |p: &Path| git_ok(p, &["rev-parse", "--show-toplevel"])
-        .ok().and_then(|s| Path::new(&s).canonicalize().ok());
+    let Some(parent) = file.parent() else {
+        return false;
+    };
+    let root = |p: &Path| {
+        git_ok(p, &["rev-parse", "--show-toplevel"])
+            .ok()
+            .and_then(|s| Path::new(&s).canonicalize().ok())
+    };
     match (root(&dir), root(parent)) {
         (Some(a), Some(b)) => a == b,
         _ => false,
@@ -69,7 +88,14 @@ pub fn autopush(dir: &Path) -> bool {
 }
 
 fn ensure_idle(dir: &Path) -> Result<(), String> {
-    for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"] {
+    for state in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+    ] {
         let path = git_ok(dir, &["rev-parse", "--git-path", state])?;
         if dir.join(path).exists() {
             return Err("Git operation in progress; finish it manually before syncing".into());
@@ -84,7 +110,9 @@ pub fn sync(dir: &Path) -> Result<State, String> {
         return Ok(State::NoGit);
     }
     ensure_idle(dir)?;
-    let fetched = git(dir, &["fetch", "--quiet"]).map(|o| o.status.success()).unwrap_or(false);
+    let fetched = git(dir, &["fetch", "--quiet"])
+        .map(|o| o.status.success())
+        .unwrap_or(false);
     let (local, remote) = match (rev(dir, "HEAD"), rev(dir, "@{u}")) {
         (Some(l), Some(r)) => (l, r),
         _ => return Ok(State::NoUpstream),
@@ -116,7 +144,9 @@ pub fn pull(dir: &Path) -> Result<(bool, &'static str), String> {
         State::UpToDate => (false, "up to date"),
         State::FastForwarded => (true, "fast-forwarded to the upstream"),
         State::LocalAhead => (false, "local commits not yet pushed"),
-        State::Diverged => return Err("local and upstream histories diverged; merge or rebase manually".into()),
+        State::Diverged => {
+            return Err("local and upstream histories diverged; merge or rebase manually".into())
+        }
     })
 }
 
@@ -124,7 +154,10 @@ pub fn pull(dir: &Path) -> Result<(bool, &'static str), String> {
 /// one; None when there has never been one (or it cannot be told).
 pub fn fetched_ago(dir: &Path) -> Option<std::time::Duration> {
     let git_dir = git_ok(dir, &["rev-parse", "--absolute-git-dir"]).ok()?;
-    let modified = std::fs::metadata(Path::new(&git_dir).join("FETCH_HEAD")).ok()?.modified().ok()?;
+    let modified = std::fs::metadata(Path::new(&git_dir).join("FETCH_HEAD"))
+        .ok()?
+        .modified()
+        .ok()?;
     modified.elapsed().ok()
 }
 
@@ -137,32 +170,67 @@ pub fn unpushed(dir: &Path) -> u32 {
     if !has_upstream(dir) {
         return 0;
     }
-    git_ok(dir, &["rev-list", "--count", "@{u}..HEAD"]).ok().and_then(|n| n.parse().ok()).unwrap_or(0)
+    git_ok(dir, &["rev-list", "--count", "@{u}..HEAD"])
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Eligible modified files only. New files (including staged additions), deletes,
 /// renames, conflicts, and files with both staged and unstaged edits stay untouched.
 pub fn pending(dir: &Path) -> Result<Vec<String>, String> {
     let prefix = git_ok(dir, &["rev-parse", "--show-prefix"])?;
-    let out = git(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=no", "--renames", "--", "."])?;
+    let out = git(
+        dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=no",
+            "--renames",
+            "--",
+            ".",
+        ],
+    )?;
     if !out.status.success() {
-        return Err(format!("git status failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "git status failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     let mut fields = out.stdout.split(|b| *b == 0).filter(|f| !f.is_empty());
     let mut paths = Vec::new();
     while let Some(field) = fields.next() {
-        if field.len() < 4 { continue; }
+        if field.len() < 4 {
+            continue;
+        }
         let code = &field[..2];
-        if code.contains(&b'R') || code.contains(&b'C') { fields.next(); }
-        if code != b" M" && code != b"M " { continue; }
-        let Ok(path) = std::str::from_utf8(&field[3..]) else { continue };
-        let Some(relative) = path.strip_prefix(&prefix) else { continue };
+        if code.contains(&b'R') || code.contains(&b'C') {
+            fields.next();
+        }
+        if code != b" M" && code != b"M " {
+            continue;
+        }
+        let Ok(path) = std::str::from_utf8(&field[3..]) else {
+            continue;
+        };
+        let Some(relative) = path.strip_prefix(&prefix) else {
+            continue;
+        };
         let file = dir.join(relative);
-        if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) { continue; }
-        if !account_in_tree(dir, &file.to_string_lossy()) { continue; }
+        if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        if !account_in_tree(dir, &file.to_string_lossy()) {
+            continue;
+        }
         let tracked = git(dir, &["ls-tree", "-z", "HEAD", "--", relative])?;
-        if !tracked.status.success() || !tracked.stdout.starts_with(b"100") { continue; }
-        if !crate::ledger::contains_ledger(&file.to_string_lossy()) { continue; }
+        if !tracked.status.success() || !tracked.stdout.starts_with(b"100") {
+            continue;
+        }
+        if !crate::ledger::contains_ledger(&file.to_string_lossy()) {
+            continue;
+        }
         paths.push(relative.to_string());
     }
     paths.sort();
@@ -174,8 +242,14 @@ pub fn pending(dir: &Path) -> Result<Vec<String>, String> {
 fn commit_paths(dir: &Path, paths: &[String], msg: &str) -> Result<bool, String> {
     ensure_idle(dir)?;
     let eligible = pending(dir)?;
-    let paths: Vec<&str> = paths.iter().filter(|p| eligible.contains(p)).map(String::as_str).collect();
-    if paths.is_empty() { return Ok(false); }
+    let paths: Vec<&str> = paths
+        .iter()
+        .filter(|p| eligible.contains(p))
+        .map(String::as_str)
+        .collect();
+    if paths.is_empty() {
+        return Ok(false);
+    }
     let mut args = vec!["commit", "--only", "--quiet", "-m", msg, "--"];
     args.extend(paths);
     git_ok(dir, &args)?;
@@ -189,17 +263,24 @@ pub fn commit_all(dir: &Path, msg: &str) -> Result<bool, String> {
 /// Save-time commit of one eligible account; pushing requires mdl.autopush.
 pub fn commit_push(dir: &Path, file: &str, msg: &str) -> Result<String, String> {
     let target = Path::new(file).canonicalize().map_err(|e| e.to_string())?;
-    let paths: Vec<String> = pending(dir)?.into_iter().filter(|p|
-        dir.join(p).canonicalize().is_ok_and(|p| p == target)).collect();
+    let paths: Vec<String> = pending(dir)?
+        .into_iter()
+        .filter(|p| dir.join(p).canonicalize().is_ok_and(|p| p == target))
+        .collect();
     if !commit_paths(dir, &paths, msg)? {
         return Ok("saved locally; no eligible Git changes".into());
     }
-    if autopush(dir) { Ok(push(dir)) }
-    else { Ok("committed locally; automatic push disabled".into()) }
+    if autopush(dir) {
+        Ok(push(dir))
+    } else {
+        Ok("committed locally; automatic push disabled".into())
+    }
 }
 
 pub fn push(dir: &Path) -> String {
-    if let Err(e) = ensure_idle(dir) { return format!("push failed ({e})"); }
+    if let Err(e) = ensure_idle(dir) {
+        return format!("push failed ({e})");
+    }
     let args: &[&str] = if rev(dir, "@{u}").is_some() {
         &["push", "--quiet"]
     } else if has_remote(dir) {
@@ -210,11 +291,16 @@ pub fn push(dir: &Path) -> String {
     };
     match git(dir, args) {
         Ok(o) if o.status.success() => "pushed".into(),
-        Ok(o) => format!("push failed ({})", String::from_utf8_lossy(&o.stderr).trim()),
+        Ok(o) => format!(
+            "push failed ({})",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ),
         Err(e) => format!("push failed ({e})"),
     }
 }
 
 pub fn has_remote(dir: &Path) -> bool {
-    git(dir, &["remote"]).map(|o| o.status.success() && !o.stdout.is_empty()).unwrap_or(false)
+    git(dir, &["remote"])
+        .map(|o| o.status.success() && !o.stdout.is_empty())
+        .unwrap_or(false)
 }

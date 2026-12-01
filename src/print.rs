@@ -3,12 +3,17 @@ use std::io::Write;
 use std::path::Path;
 use std::process;
 
-use crate::ledger::{Doc, Entry, fmt_amount, month_add, period_label};
+use crate::ledger::{fmt_amount, month_add, period_label, Doc, Entry};
 use crate::render::{grid, totals};
 
 /// A Typst string literal.
 pub(crate) fn typst_str(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
+    format!(
+        "\"{}\"",
+        s.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+    )
 }
 
 /// Render the Markdown surrounding the ledger table. Keep Markdown syntax intact so
@@ -19,7 +24,10 @@ fn render_markdown(lines: &[String]) -> String {
     if markdown.trim().is_empty() {
         String::new()
     } else {
-        format!("#cmarker.render({}, raw-typst: false, set-document-title: false)\n\n", typst_str(&markdown))
+        format!(
+            "#cmarker.render({}, raw-typst: false, set-document-title: false)\n\n",
+            typst_str(&markdown)
+        )
     }
 }
 
@@ -31,9 +39,20 @@ fn render_typst(doc: &Doc, file: &str, p: &Option<(String, String)>, series: &[S
     render_typst_accounts(doc, file, p, series, &[])
 }
 
-fn render_typst_accounts(doc: &Doc, file: &str, p: &Option<(String, String)>, series: &[String], accounts: &[(String, Doc)]) -> String {
-    let name = Path::new(file).file_name().map_or(file.to_string(), |n| n.to_string_lossy().into_owned());
-    let title_line = doc.lines[..doc.start].iter().rposition(|line| line.starts_with("# ") || (crate::ledger::account_parts(file).1.is_some() && line.starts_with("## ")));
+fn render_typst_accounts(
+    doc: &Doc,
+    file: &str,
+    p: &Option<(String, String)>,
+    series: &[String],
+    accounts: &[(String, Doc)],
+) -> String {
+    let name = Path::new(file)
+        .file_name()
+        .map_or(file.to_string(), |n| n.to_string_lossy().into_owned());
+    let title_line = doc.lines[..doc.start].iter().rposition(|line| {
+        line.starts_with("# ")
+            || (crate::ledger::account_parts(file).1.is_some() && line.starts_with("## "))
+    });
     let title = title_line.map_or(name.as_str(), |i| doc.lines[i][2..].trim());
     let before = render_markdown(&doc.lines[title_line.map_or(0, |i| i + 1)..doc.start]);
     let after = render_markdown(&doc.lines[doc.end..]);
@@ -68,7 +87,16 @@ fn render_typst_accounts(doc: &Doc, file: &str, p: &Option<(String, String)>, se
     }
     out += &before;
     let cells = |r: &[String], bold: bool| -> String {
-        let c: Vec<String> = r.iter().map(|c| if bold { format!("strong({})", typst_str(c)) } else { typst_str(c) }).collect();
+        let c: Vec<String> = r
+            .iter()
+            .map(|c| {
+                if bold {
+                    format!("strong({})", typst_str(c))
+                } else {
+                    typst_str(c)
+                }
+            })
+            .collect();
         format!("  {},\n", c.join(", "))
     };
     out += r#"#v(6pt)
@@ -90,7 +118,11 @@ fn render_typst_accounts(doc: &Doc, file: &str, p: &Option<(String, String)>, se
     out += &cells(&totals(&doc.rows), true);
     out += "  table.hline(stroke: 0.8pt),\n)\n\n#v(6pt)\n";
     if !series.is_empty() && !doc.rows.is_empty() {
-        out += &if accounts.is_empty() { render_chart(doc, p, series) } else { render_chart_accounts(doc, p, series, accounts) };
+        out += &if accounts.is_empty() {
+            render_chart(doc, p, series)
+        } else {
+            render_chart_accounts(doc, p, series, accounts)
+        };
     }
     out += &after;
     out
@@ -98,7 +130,8 @@ fn render_typst_accounts(doc: &Doc, file: &str, p: &Option<(String, String)>, se
 
 /// Days since 1970-01-01 of a `YYYY-MM-DD` date (the inverse of `today`'s arithmetic).
 pub(crate) fn day_number(date: &str) -> i64 {
-    let n = |r: std::ops::Range<usize>| date.get(r).and_then(|s| s.parse::<i64>().ok()).unwrap_or(1);
+    let n =
+        |r: std::ops::Range<usize>| date.get(r).and_then(|s| s.parse::<i64>().ok()).unwrap_or(1);
     let (y, m, d) = (n(0..4), n(5..7), n(8..10));
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -113,7 +146,16 @@ fn tick_step(range: i64) -> i64 {
     let raw = range.max(1) as f64 / 4.0;
     let mag = 10f64.powi(raw.log10().floor() as i32);
     let m = raw / mag;
-    (mag * if m <= 1.0 { 1.0 } else if m <= 2.0 { 2.0 } else if m <= 5.0 { 5.0 } else { 10.0 }).round() as i64
+    (mag * if m <= 1.0 {
+        1.0
+    } else if m <= 2.0 {
+        2.0
+    } else if m <= 5.0 {
+        5.0
+    } else {
+        10.0
+    })
+    .round() as i64
 }
 
 /// Typst for the chart: each of `series` (`balance`: the balance after every row;
@@ -126,18 +168,37 @@ fn render_chart(doc: &Doc, p: &Option<(String, String)>, series: &[String]) -> S
     render_chart_accounts(doc, p, series, &[])
 }
 
-fn render_chart_accounts(doc: &Doc, p: &Option<(String, String)>, requested: &[String], accounts: &[(String, Doc)]) -> String {
+fn render_chart_accounts(
+    doc: &Doc,
+    p: &Option<(String, String)>,
+    requested: &[String],
+    accounts: &[(String, Doc)],
+) -> String {
     /// Caption, colour, and dated values of one plotted line.
     type Series = (String, String, Vec<(String, i64)>);
     let (first, last) = (&doc.rows[0], &doc.rows[doc.rows.len() - 1]);
-    let pick = |doc: &Doc, label: String, col: usize, color: &str, f: fn(&Entry) -> i64| -> Series {
-        (label, color.to_string(), doc.rows.iter().map(|e| (e.date.clone(), f(e))).filter(|(_, v)| col == 4 || *v != 0).collect())
-    };
-    let colors = ["#2a6fdb", "#d1495b", "#2a9d5c", "#8a55b5", "#c56b22", "#167f88", "#a44d80", "#657128"];
+    let pick =
+        |doc: &Doc, label: String, col: usize, color: &str, f: fn(&Entry) -> i64| -> Series {
+            (
+                label,
+                color.to_string(),
+                doc.rows
+                    .iter()
+                    .map(|e| (e.date.clone(), f(e)))
+                    .filter(|(_, v)| col == 4 || *v != 0)
+                    .collect(),
+            )
+        };
+    let colors = [
+        "#2a6fdb", "#d1495b", "#2a9d5c", "#8a55b5", "#c56b22", "#167f88", "#a44d80", "#657128",
+    ];
     let sources: Vec<(&str, &Doc)> = if accounts.is_empty() {
         vec![("", doc)]
     } else {
-        accounts.iter().map(|(name, doc)| (name.as_str(), doc)).collect()
+        accounts
+            .iter()
+            .map(|(name, doc)| (name.as_str(), doc))
+            .collect()
     };
     let mut series = vec![];
     for (name, account) in sources {
@@ -148,8 +209,16 @@ fn render_chart_accounts(doc: &Doc, p: &Option<(String, String)>, requested: &[S
                 "credit" => (3, "#d1495b", |e| e.credit),
                 _ => continue,
             };
-            let label = if name.is_empty() { account.header[col].clone() } else { format!("{name} {}", account.header[col]) };
-            let color = if accounts.is_empty() { color } else { colors[series.len() % colors.len()] };
+            let label = if name.is_empty() {
+                account.header[col].clone()
+            } else {
+                format!("{name} {}", account.header[col])
+            };
+            let color = if accounts.is_empty() {
+                color
+            } else {
+                colors[series.len() % colors.len()]
+            };
             let line = pick(account, label, col, color, f);
             if !line.2.is_empty() {
                 series.push(line);
@@ -157,7 +226,13 @@ fn render_chart_accounts(doc: &Doc, p: &Option<(String, String)>, requested: &[S
         }
     }
     if accounts.len() > 1 && requested.iter().any(|s| s == "balance") {
-        series.push(pick(doc, format!("Total {}", doc.header[4]), 4, "#24292f", |e| e.balance));
+        series.push(pick(
+            doc,
+            format!("Total {}", doc.header[4]),
+            4,
+            "#24292f",
+            |e| e.balance,
+        ));
     }
     if series.is_empty() {
         return String::new();
@@ -166,23 +241,43 @@ fn render_chart_accounts(doc: &Doc, p: &Option<(String, String)>, requested: &[S
         Some((from, to)) => (from.clone(), to.clone()),
         None => (first.date[..7].to_string(), last.date[..7].to_string()),
     };
-    let idx = |ym: &str| ym[..4].parse::<i64>().unwrap_or(0) * 12 + ym[5..7].parse::<i64>().unwrap_or(1) - 1; // months since year 0
+    let idx = |ym: &str| {
+        ym[..4].parse::<i64>().unwrap_or(0) * 12 + ym[5..7].parse::<i64>().unwrap_or(1) - 1
+    }; // months since year 0
     let n_months = idx(&to) - idx(&from) + 1;
-    let (x0, x_end, month0) = (day_number(&format!("{from}-01")), day_number(&format!("{}-01", month_add(&to, 1))), from);
+    let (x0, x_end, month0) = (
+        day_number(&format!("{from}-01")),
+        day_number(&format!("{}-01", month_add(&to, 1))),
+        from,
+    );
     let span = (x_end - x0).max(1);
-    let (lo, hi) = series.iter().flat_map(|(_, _, v)| v).fold((0, 0), |(lo, hi), (_, v)| (lo.min(*v), hi.max(*v)));
+    let (lo, hi) = series
+        .iter()
+        .flat_map(|(_, _, v)| v)
+        .fold((0, 0), |(lo, hi), (_, v)| (lo.min(*v), hi.max(*v)));
     let step = tick_step(hi - lo);
     let (lo, hi) = (lo.div_euclid(step) * step, (-(-hi).div_euclid(step)) * step);
     let hi = if hi == lo { lo + step } else { hi };
     let label = |c: i64| {
         let s = fmt_amount(c);
-        if step % 100 == 0 { s.trim_end_matches(".00").to_string() } else { s }
+        if step % 100 == 0 {
+            s.trim_end_matches(".00").to_string()
+        } else {
+            s
+        }
     };
-    let yticks: Vec<String> = (lo..=hi).step_by(step as usize).map(|v| format!("({v}, {})", typst_str(&label(v)))).collect();
+    let yticks: Vec<String> = (lo..=hi)
+        .step_by(step as usize)
+        .map(|v| format!("({v}, {})", typst_str(&label(v))))
+        .collect();
     // a tick every month, quarter or half year (labelled YYYY-MM), or every 1, 2, 5,
     // 10... years (labelled YYYY): the finest whose labels fit across the page
     let units = [1, 3, 6, 12, 24, 60, 120, 240, 600];
-    let unit = units.iter().copied().find(|u| (n_months + u - 1) / u <= if *u < 12 { 10 } else { 18 }).unwrap_or(600);
+    let unit = units
+        .iter()
+        .copied()
+        .find(|u| (n_months + u - 1) / u <= if *u < 12 { 10 } else { 18 })
+        .unwrap_or(600);
     let mut months = vec![];
     let mut m = month0;
     loop {
@@ -191,20 +286,44 @@ fn render_chart_accounts(doc: &Doc, p: &Option<(String, String)>, requested: &[S
             break;
         }
         let (y, mo) = (idx(&m) / 12, idx(&m) % 12); // mo: 0 for January
-        let tick = if unit < 12 { mo % unit == 0 } else { mo == 0 && y % (unit / 12) == 0 };
+        let tick = if unit < 12 {
+            mo % unit == 0
+        } else {
+            mo == 0 && y % (unit / 12) == 0
+        };
         if d >= 0 && tick {
-            months.push(format!("({d}, {})", typst_str(if unit < 12 { &m } else { &m[..4] })));
+            months.push(format!(
+                "({d}, {})",
+                typst_str(if unit < 12 { &m } else { &m[..4] })
+            ));
         }
         m = month_add(&m, 1);
     }
     let plots: Vec<String> = series
         .iter()
         .map(|(_, color, v)| {
-            let pts: Vec<String> = v.iter().map(|(date, v)| format!("({}, {v})", day_number(date) - x0)).collect();
-            format!("(({},), {}, rgb({}))", pts.join(", "), typst_str(&fmt_amount(v[v.len() - 1].1)), typst_str(color))
+            let pts: Vec<String> = v
+                .iter()
+                .map(|(date, v)| format!("({}, {v})", day_number(date) - x0))
+                .collect();
+            format!(
+                "(({},), {}, rgb({}))",
+                pts.join(", "),
+                typst_str(&fmt_amount(v[v.len() - 1].1)),
+                typst_str(color)
+            )
         })
         .collect();
-    let caption: Vec<String> = series.iter().map(|(label, color, _)| format!("text(fill: rgb({}), {})", typst_str(color), typst_str(label))).collect();
+    let caption: Vec<String> = series
+        .iter()
+        .map(|(label, color, _)| {
+            format!(
+                "text(fill: rgb({}), {})",
+                typst_str(color),
+                typst_str(label)
+            )
+        })
+        .collect();
     format!(
         r##"#let ledger-chart(span, lo, hi, yticks, months, series, h: 5.5cm) = layout(size => {{
   let w = size.width
@@ -268,7 +387,14 @@ fn render_chart_accounts(doc: &Doc, p: &Option<(String, String)>, requested: &[S
 /// `print`: the statement typeset by `typst` (the source on its stdin) as `<file>.pdf`,
 /// or `<file>-<from>[-<to>].pdf` for a period; with `series`, those charted after the
 /// table. `out` overrides the PDF's path.
-pub fn print_pdf(doc: &Doc, file: &str, p: &Option<(String, String)>, series: &[String], accounts: &[(String, Doc)], out: Option<&str>) -> Result<String, String> {
+pub fn print_pdf(
+    doc: &Doc,
+    file: &str,
+    p: &Option<(String, String)>,
+    series: &[String],
+    accounts: &[(String, Doc)],
+    out: Option<&str>,
+) -> Result<String, String> {
     let suffix = match p {
         Some((a, b)) if a == b => format!("-{a}"),
         Some((a, b)) => format!("-{a}-{b}"),
@@ -276,7 +402,10 @@ pub fn print_pdf(doc: &Doc, file: &str, p: &Option<(String, String)>, series: &[
     };
     let (path, section) = crate::ledger::account_parts(file);
     let stem = Path::new(path).with_extension("");
-    let stem = section.map_or_else(|| stem.clone(), |id| std::path::PathBuf::from(format!("{}-{id}", stem.display())));
+    let stem = section.map_or_else(
+        || stem.clone(),
+        |id| std::path::PathBuf::from(format!("{}-{id}", stem.display())),
+    );
     let pdf = match out {
         Some(o) => Path::new(o).to_path_buf(),
         None => Path::new(&format!("{}{suffix}", stem.display())).with_extension("pdf"),
@@ -286,8 +415,17 @@ pub fn print_pdf(doc: &Doc, file: &str, p: &Option<(String, String)>, series: &[
         .stdin(process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("typst: {e} (install it: brew install typst)"))?;
-    let source = if accounts.is_empty() { render_typst(doc, file, p, series) } else { render_typst_accounts(doc, file, p, series, accounts) };
-    child.stdin.take().unwrap().write_all(source.as_bytes()).map_err(|e| format!("typst: {e}"))?;
+    let source = if accounts.is_empty() {
+        render_typst(doc, file, p, series)
+    } else {
+        render_typst_accounts(doc, file, p, series, accounts)
+    };
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(source.as_bytes())
+        .map_err(|e| format!("typst: {e}"))?;
     let st = child.wait().map_err(|e| format!("typst: {e}"))?;
     if !st.success() {
         return Err("typst failed".into());
@@ -296,15 +434,28 @@ pub fn print_pdf(doc: &Doc, file: &str, p: &Option<(String, String)>, series: &[
 }
 
 /// Render the same Typst chart used by the PDF as a standalone PNG.
-pub fn graph_png(doc: &Doc, p: &Option<(String, String)>, series: &[String]) -> Result<Option<Vec<u8>>, String> {
+pub fn graph_png(
+    doc: &Doc,
+    p: &Option<(String, String)>,
+    series: &[String],
+) -> Result<Option<Vec<u8>>, String> {
     graph_png_accounts(doc, p, series, &[])
 }
 
-pub fn graph_png_accounts(doc: &Doc, p: &Option<(String, String)>, series: &[String], accounts: &[(String, Doc)]) -> Result<Option<Vec<u8>>, String> {
+pub fn graph_png_accounts(
+    doc: &Doc,
+    p: &Option<(String, String)>,
+    series: &[String],
+    accounts: &[(String, Doc)],
+) -> Result<Option<Vec<u8>>, String> {
     if doc.rows.is_empty() {
         return Ok(None);
     }
-    let chart = if accounts.is_empty() { render_chart(doc, p, series) } else { render_chart_accounts(doc, p, series, accounts) };
+    let chart = if accounts.is_empty() {
+        render_chart(doc, p, series)
+    } else {
+        render_chart_accounts(doc, p, series, accounts)
+    };
     if chart.is_empty() {
         return Ok(None);
     }
@@ -321,8 +472,15 @@ pub(crate) fn png_from_typst(source: &str) -> Result<Vec<u8>, String> {
         .stdout(process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("typst: {e} (install it: brew install typst)"))?;
-    child.stdin.take().unwrap().write_all(source.as_bytes()).map_err(|e| format!("typst: {e}"))?;
-    let out = child.wait_with_output().map_err(|e| format!("typst: {e}"))?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(source.as_bytes())
+        .map_err(|e| format!("typst: {e}"))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("typst: {e}"))?;
     if !out.status.success() {
         return Err("typst failed to render graph".into());
     }
@@ -336,11 +494,18 @@ mod tests {
 
     #[test]
     fn named_print_includes_only_its_section() {
-        let file = std::env::temp_dir().join(format!("mdl-section-print-{}.md", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("mdl-section-print-{}.md", std::process::id()));
         let sample = crate::ledger::cash_head(3);
         let first = sample.replace("# Cash", "## Checking");
         let second = sample.replace("# Cash", "## Savings");
-        std::fs::write(&file, format!("# USD\nShared preamble.\n{first}\nChecking footer.\n{second}\nSavings footer.")).unwrap();
+        std::fs::write(
+            &file,
+            format!(
+                "# USD\nShared preamble.\n{first}\nChecking footer.\n{second}\nSavings footer."
+            ),
+        )
+        .unwrap();
         let account = format!("{}:checking", file.display());
         let output = render_typst(&load(&account).unwrap(), &account, &None, &[]);
         assert!(output.contains("= #\"Checking\""));
@@ -364,8 +529,12 @@ mod tests {
         assert!(t.contains("#cmarker.render(\"Ledger of the Cash account. Balance = Σ debit − Σ credit.\", raw-typst: false, set-document-title: false)"));
         assert!(t.contains("#cmarker.render(\"Free notes below the table are left untouched.\", raw-typst: false, set-document-title: false)"));
         assert!(t.contains("strong(\"Sale \\\"over\\\" the counter \\\\ rest\")"));
-        assert!(t.contains("  \"2026-09-05\", \"Supplier payment\", \"\", \"81.00\", \"277.00\",\n"));
-        assert!(t.contains("strong(\"\"), strong(\"\"), strong(\"1510.50\"), strong(\"1178.85\"), strong(\"\"),\n"));
+        assert!(
+            t.contains("  \"2026-09-05\", \"Supplier payment\", \"\", \"81.00\", \"277.00\",\n")
+        );
+        assert!(t.contains(
+            "strong(\"\"), strong(\"\"), strong(\"1510.50\"), strong(\"1178.85\"), strong(\"\"),\n"
+        ));
         assert!(!t.contains("balance-chart"));
         typst_compiles(&t);
     }
@@ -373,25 +542,34 @@ mod tests {
     #[test]
     fn print_starts_at_the_closest_title_and_preserves_markdown() {
         let mut doc = load("cash.md").unwrap();
-        doc.lines.splice(0..2, [
-            "# Old notes".to_string(),
-            "Ignore *this* section.".to_string(),
-            "".to_string(),
-            "# Cash statement".to_string(),
-            "".to_string(),
-            "## Details".to_string(),
-            "- **Important** [link](https://example.org)".to_string(),
-            "- second item".to_string(),
-            "".to_string(),
-        ]);
+        doc.lines.splice(
+            0..2,
+            [
+                "# Old notes".to_string(),
+                "Ignore *this* section.".to_string(),
+                "".to_string(),
+                "# Cash statement".to_string(),
+                "".to_string(),
+                "## Details".to_string(),
+                "- **Important** [link](https://example.org)".to_string(),
+                "- second item".to_string(),
+                "".to_string(),
+            ],
+        );
         doc.start += 7;
         doc.end += 7;
-        doc.lines.extend(["".to_string(), "## Follow-up".to_string(), "`code`".to_string()]);
+        doc.lines.extend([
+            "".to_string(),
+            "## Follow-up".to_string(),
+            "`code`".to_string(),
+        ]);
         let t = render_typst(&doc, "cash.md", &None, &[]);
         assert!(t.contains("= #\"Cash statement\""));
         assert!(!t.contains("Old notes"));
         assert!(!t.contains("Ignore *this*"));
-        assert!(t.contains("## Details\\n- **Important** [link](https://example.org)\\n- second item"));
+        assert!(
+            t.contains("## Details\\n- **Important** [link](https://example.org)\\n- second item")
+        );
         assert!(t.contains("## Follow-up\\n`code`"));
         assert!(t.find("## Details").unwrap() < t.find("#table(").unwrap());
         assert!(t.find("## Follow-up").unwrap() > t.find("#table(").unwrap());
@@ -400,7 +578,12 @@ mod tests {
 
     #[test]
     fn print_without_notes_does_not_need_cmarker() {
-        let doc = Doc { lines: vec!["# Cash".into()], start: 1, end: 1, ..load("cash.md").unwrap() };
+        let doc = Doc {
+            lines: vec!["# Cash".into()],
+            start: 1,
+            end: 1,
+            ..load("cash.md").unwrap()
+        };
         let t = render_typst(&doc, "cash.md", &None, &[]);
         assert!(!t.contains("cmarker"));
         typst_compiles(&t);
@@ -408,15 +591,27 @@ mod tests {
 
     /// With typst installed, the source compiles to a PDF.
     fn typst_compiles(t: &str) {
-        if let Ok(mut c) = process::Command::new("typst").args(["compile", "-", "-"]).stdin(process::Stdio::piped()).stdout(process::Stdio::piped()).stderr(process::Stdio::piped()).spawn() {
+        if let Ok(mut c) = process::Command::new("typst")
+            .args(["compile", "-", "-"])
+            .stdin(process::Stdio::piped())
+            .stdout(process::Stdio::piped())
+            .stderr(process::Stdio::piped())
+            .spawn()
+        {
             c.stdin.take().unwrap().write_all(t.as_bytes()).unwrap();
             let out = c.wait_with_output().unwrap();
             // The package is downloaded on first use. Keep tests usable offline;
             // when it is installed, this checks the real PDF compilation.
-            if t.contains("@preview/cmarker:") && String::from_utf8_lossy(&out.stderr).contains("failed to download package") {
+            if t.contains("@preview/cmarker:")
+                && String::from_utf8_lossy(&out.stderr).contains("failed to download package")
+            {
                 return;
             }
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             assert!(out.stdout.starts_with(b"%PDF"));
         }
     }
@@ -427,19 +622,34 @@ mod tests {
         assert_eq!(day_number("2000-03-01"), 11017);
         assert_eq!(day_number("2026-09-18") - day_number("2026-09-01"), 17);
         assert_eq!(day_number("2026-03-01") - day_number("2026-02-01"), 28);
-        assert_eq!((tick_step(15000), tick_step(150), tick_step(1), tick_step(99999)), (5000, 50, 1, 50000));
+        assert_eq!(
+            (
+                tick_step(15000),
+                tick_step(150),
+                tick_step(1),
+                tick_step(99999)
+            ),
+            (5000, 50, 1, 50000)
+        );
 
         // the whole ledger: day offsets from the first row, the y ticks in whole units
         let doc = load("cash.md").unwrap();
         let t = render_typst(&doc, "cash.md", &None, &["balance".to_string()]);
         assert!(t.contains("#block(breakable: false, [\n  #text(9pt, fill: luma(40%), text(fill: rgb(\"#2a6fdb\"), \"Balance\"))\n"));
         assert!(t.contains("#ledger-chart(30, 0, 150000, ((0, \"0\"), (50000, \"500\"), (100000, \"1000\"), (150000, \"1500\"),), ((0, \"2026-09\"),), ((((0, 0), (1, 15000), (2, 13800), (3, 35800), (4, 27700), (7, 30250), (8, 26760), (9, 36260), (10, 34460), (11, 29960), (14, 79960), (15, 73730), (16, 91730), (17, 90755), (18, 90755), (21, 111755), (22, 104255), (23, 103605), (24, 116605), (25, 36605), (28, 34365), (29, 33165),), \"331.65\", rgb(\"#2a6fdb\")),))\n"));
-        assert!(t.find("ledger-chart").unwrap() > t.find("table.hline(stroke: 0.8pt),\n)").unwrap());
+        assert!(
+            t.find("ledger-chart").unwrap() > t.find("table.hline(stroke: 0.8pt),\n)").unwrap()
+        );
         assert!(t.find("#ledger-chart").unwrap() < t.find("Free notes").unwrap());
         typst_compiles(&t);
         // a period: the axis spans its months, the opening row at day 0
         let p = Some(("2026-08".to_string(), "2026-09".to_string()));
-        let t = render_typst(&scoped(load("cash.md").unwrap(), &p), "cash.md", &p, &["balance".to_string()]);
+        let t = render_typst(
+            &scoped(load("cash.md").unwrap(), &p),
+            "cash.md",
+            &p,
+            &["balance".to_string()],
+        );
         assert!(t.contains("#ledger-chart(61, 0, 150000, ((0, \"0\"), (50000, \"500\"), (100000, \"1000\"), (150000, \"1500\"),), ((0, \"2026-08\"), (31, \"2026-09\"),), ((((0, 0), (31, 0), (32, 15000), (33, 13800),"));
         typst_compiles(&t);
         // negative balances put the zero line inside; small ones keep their cents
@@ -463,7 +673,10 @@ mod tests {
         assert!(t.contains(", ((0, \"2025-01\"), (90, \"2025-04\"), (181, \"2025-07\"), (273, \"2025-10\"), (365, \"2026-01\"), (455, \"2026-04\"), (546, \"2026-07\"),), ((((4, 0),"));
         doc.rows[0].date = "2010-01-05".into();
         let t = render_typst(&doc, "cash.md", &None, &["balance".to_string()]);
-        assert!(t.contains(", ((0, \"2010\"), (365, \"2011\"), (730, \"2012\"), (1096, \"2013\"),") && t.contains("(5844, \"2026\"),), ((((4, 0),"));
+        assert!(
+            t.contains(", ((0, \"2010\"), (365, \"2011\"), (730, \"2012\"), (1096, \"2013\"),")
+                && t.contains("(5844, \"2026\"),), ((((4, 0),")
+        );
         doc.rows[0].date = "1990-01-05".into();
         let t = render_typst(&doc, "cash.md", &None, &["balance".to_string()]);
         assert!(t.contains(", ((0, \"1990\"), (1826, \"1995\"),") && !t.contains("\"1991\""));
@@ -489,17 +702,25 @@ mod tests {
         assert!(t.contains(&format!("#ledger-chart(30, 0, 80000, ((0, \"0\"), (20000, \"200\"), (40000, \"400\"), (60000, \"600\"), (80000, \"800\"),), ((0, \"2026-09\"),), ({credits},))\n")));
         let mut doc = load("cash.md").unwrap();
         doc.rows.truncate(1);
-        assert!(!render_typst(&doc, "cash.md", &None, &s(&["debit", "bogus"])).contains("ledger-chart"));
+        assert!(
+            !render_typst(&doc, "cash.md", &None, &s(&["debit", "bogus"])).contains("ledger-chart")
+        );
         assert!(!render_typst(&doc, "cash.md", &None, &[]).contains("ledger-chart"));
     }
 
     #[test]
     fn graph_png_uses_the_pdf_chart() {
         let doc = load("cash.md").unwrap();
-        if process::Command::new("typst").arg("--version").output().is_err() {
+        if process::Command::new("typst")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
             return;
         }
-        let png = graph_png(&doc, &None, &["balance".to_string()]).unwrap().unwrap();
+        let png = graph_png(&doc, &None, &["balance".to_string()])
+            .unwrap()
+            .unwrap();
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(graph_png(&doc, &None, &[]).unwrap().is_none());
     }
@@ -526,11 +747,21 @@ mod tests {
         assert!(chart.contains("(((0, 500), (1, 2000),), \"20.00\", rgb(\"#d1495b\"))"));
         assert!(chart.contains("((0, 0), (0, 500), (1, 15500), (1, 17000)"));
         assert!(chart.contains("\"351.65\", rgb(\"#24292f\")"));
-        assert!(!render_chart_accounts(&combined, &None, &["debit".to_string()], &accounts).contains("Total Balance"));
+        assert!(
+            !render_chart_accounts(&combined, &None, &["debit".to_string()], &accounts)
+                .contains("Total Balance")
+        );
         let source = render_typst_accounts(&combined, "cash+bank.md", &None, &series, &accounts);
         typst_compiles(&source);
-        if process::Command::new("typst").arg("--version").output().is_ok() {
-            assert!(graph_png_accounts(&combined, &None, &series, &accounts).unwrap().unwrap().starts_with(b"\x89PNG"));
+        if process::Command::new("typst")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            assert!(graph_png_accounts(&combined, &None, &series, &accounts)
+                .unwrap()
+                .unwrap()
+                .starts_with(b"\x89PNG"));
         }
     }
 }

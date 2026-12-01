@@ -13,7 +13,10 @@ fn main() {
         .args(["status", "--porcelain"])
         .output()
         .is_ok_and(|o| !o.stdout.is_empty());
-    println!("cargo:rustc-env=GIT_HASH={hash}{}", if dirty { "*" } else { "" });
+    println!(
+        "cargo:rustc-env=GIT_HASH={hash}{}",
+        if dirty { "*" } else { "" }
+    );
     println!("cargo:rerun-if-changed=.git/HEAD");
     println!("cargo:rerun-if-changed=.git/index");
 }

@@ -20,9 +20,9 @@
 use ledger::balance;
 
 mod account_chart;
+mod chart;
 mod evolution_plot;
 mod git;
-mod chart;
 mod ledger;
 mod print;
 mod render;
@@ -32,7 +32,11 @@ use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::{env, fs, process};
 
-use ledger::{Entry, add_entry, amount_arg, delete_entry, edit_entry, entry_what, find_table, lint, load, move_entry, period, push_pending, recalc, recalc_diff, resolve, row_index, save_commit, scoped, today};
+use ledger::{
+    add_entry, amount_arg, delete_entry, edit_entry, entry_what, find_table, lint, load,
+    move_entry, period, push_pending, recalc, recalc_diff, resolve, row_index, save_commit, scoped,
+    today, Entry,
+};
 use print::{graph_png, graph_png_accounts, print_pdf};
 use render::{render, render_csv, render_json, render_pretty};
 use tui::{scan_accounts, tui};
@@ -149,25 +153,50 @@ fn cmd_init(args: &[String]) -> Result<(), String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--lang" => lang = it.next().cloned().unwrap_or_else(|| bad("init: --lang needs es or en")),
+            "--lang" => {
+                lang = it
+                    .next()
+                    .cloned()
+                    .unwrap_or_else(|| bad("init: --lang needs es or en"))
+            }
             _ => words.push(a.clone()),
         }
     }
-    let [file, title @ ..] = &words[..] else { bad("init needs a file name") };
+    let [file, title @ ..] = &words[..] else {
+        bad("init needs a file name")
+    };
     if ledger::account_parts(file).1.is_some() {
         return init_ledger(file, title, &lang);
     }
-    let file = if file.ends_with(".md") { file.clone() } else { format!("{file}.md") };
-    let stem = Path::new(&file).file_stem().map_or(file.clone(), |s| s.to_string_lossy().into_owned());
-    let title = if title.is_empty() { stem.clone() } else { title.join(" ") };
+    let file = if file.ends_with(".md") {
+        file.clone()
+    } else {
+        format!("{file}.md")
+    };
+    let stem = Path::new(&file)
+        .file_stem()
+        .map_or(file.clone(), |s| s.to_string_lossy().into_owned());
+    let title = if title.is_empty() {
+        stem.clone()
+    } else {
+        title.join(" ")
+    };
     let existing = match fs::read_to_string(&file) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(format!("{file}: {e}")),
     };
-    let text = init_text(existing.as_deref(), &title, &lang, &today()).map_err(|e| format!("{file}: {e}"))?;
+    let text = init_text(existing.as_deref(), &title, &lang, &today())
+        .map_err(|e| format!("{file}: {e}"))?;
     fs::write(&file, text).map_err(|e| format!("{file}: {e}"))?;
-    println!("{} {file}", if existing.is_some() { "added the table to" } else { "wrote" });
+    println!(
+        "{} {file}",
+        if existing.is_some() {
+            "added the table to"
+        } else {
+            "wrote"
+        }
+    );
     let dir = Path::new(".");
     if git::is_repo(dir) && git::autocommit(dir) {
         let note = git::commit_push(dir, &file, &format!("mdl: {stem} init"))?;
@@ -185,23 +214,37 @@ fn init_ledger(account: &str, title: &[String], lang: &str) -> Result<(), String
     if id.is_empty() || ledger::ledger_id(id) != id {
         return Err("ledger identifiers must use lowercase words separated by hyphens".into());
     }
-    let title = if title.is_empty() { id.to_string() } else { title.join(" ") };
+    let title = if title.is_empty() {
+        id.to_string()
+    } else {
+        title.join(" ")
+    };
     if ledger::ledger_id(&title) != id {
-        return Err(format!("heading `{title}` must produce the identifier `{id}`"));
+        return Err(format!(
+            "heading `{title}` must produce the identifier `{id}`"
+        ));
     }
     let mut path = resolve(path);
-    if !Path::new(&path).exists() && !path.ends_with(".md") { path.push_str(".md"); }
+    if !Path::new(&path).exists() && !path.ends_with(".md") {
+        path.push_str(".md");
+    }
     let existing = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{path}: {e}")),
     };
-    if existing.lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")) {
+    if existing
+        .lines()
+        .any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> "))
+    {
         return Err(format!("{path}: unresolved merge conflict"));
     }
     if Path::new(&path).exists() {
         let tabs = ledger::ledger_tabs(&path)?;
-        if tabs.iter().any(|(a, _)| ledger::account_parts(a).1 == Some(id)) {
+        if tabs
+            .iter()
+            .any(|(a, _)| ledger::account_parts(a).1 == Some(id))
+        {
             return Err(format!("{account}: ledger already exists"));
         }
         if tabs.is_empty() && find_table(&existing.lines().collect::<Vec<_>>()).is_ok() {
@@ -211,16 +254,26 @@ fn init_ledger(account: &str, title: &[String], lang: &str) -> Result<(), String
     let (_, _, table) = parts(&title, lang, &today())?;
     let mut text = existing;
     if !text.is_empty() {
-        if !text.ends_with('\n') { text.push('\n'); }
-        if !text.ends_with("\n\n") { text.push('\n'); }
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if !text.ends_with("\n\n") {
+            text.push('\n');
+        }
     }
     text += &format!("## {title}\n\n{table}");
     fs::write(&path, text).map_err(|e| format!("{path}: {e}"))?;
     println!("added {id} to {path}");
     let dir = Path::new(".");
     if git::account_in_tree(dir, &path) && git::autocommit(dir) {
-        let note = git::commit_push(dir, &path, &format!("mdl: {}:{id} init", path.trim_end_matches(".md")))?;
-        if note != "pushed" { eprintln!("{note}"); }
+        let note = git::commit_push(
+            dir,
+            &path,
+            &format!("mdl: {}:{id} init", path.trim_end_matches(".md")),
+        )?;
+        if note != "pushed" {
+            eprintln!("{note}");
+        }
     }
     Ok(())
 }
@@ -230,9 +283,13 @@ fn prepare_edit(file: &str) -> Result<String, String> {
     if ledger::account_parts(file).1.is_some() {
         let resolved = resolve(file);
         let (path, id) = ledger::account_parts(&resolved);
-        let exists = Path::new(path).exists() && ledger::ledger_tabs(path)?.iter()
-            .any(|(name, _)| ledger::account_parts(name).1 == id);
-        if !exists { init_ledger(file, &[], "en")?; }
+        let exists = Path::new(path).exists()
+            && ledger::ledger_tabs(path)?
+                .iter()
+                .any(|(name, _)| ledger::account_parts(name).1 == id);
+        if !exists {
+            init_ledger(file, &[], "en")?;
+        }
         load(&resolved)?;
         return Ok(resolve(file));
     }
@@ -247,7 +304,10 @@ fn prepare_edit(file: &str) -> Result<String, String> {
     };
     if let Some(text) = &existing {
         let lines: Vec<&str> = text.lines().collect();
-        if lines.iter().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")) {
+        if lines
+            .iter()
+            .any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> "))
+        {
             return Err(format!("{file}: unresolved merge conflict"));
         }
         if find_table(&lines).is_ok() {
@@ -256,7 +316,10 @@ fn prepare_edit(file: &str) -> Result<String, String> {
             return Ok(file);
         }
     }
-    let title = Path::new(&file).file_stem().unwrap_or_default().to_string_lossy();
+    let title = Path::new(&file)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
     let text = init_text(existing.as_deref(), &title, "en", &today())?;
     fs::write(&file, text).map_err(|e| format!("{file}: {e}"))?;
     Ok(file)
@@ -269,8 +332,15 @@ fn cmd_edit(file: &str) -> Result<(), String> {
 
 /// The file `init` writes: the template for a new one, or `existing` with the table
 /// appended after a blank line when it has no table yet.
-fn init_text(existing: Option<&str>, title: &str, lang: &str, today: &str) -> Result<String, String> {
-    let Some(text) = existing else { return template(title, lang, today) };
+fn init_text(
+    existing: Option<&str>,
+    title: &str,
+    lang: &str,
+    today: &str,
+) -> Result<String, String> {
+    let Some(text) = existing else {
+        return template(title, lang, today);
+    };
     let lines: Vec<&str> = text.lines().collect();
     if find_table(&lines).is_ok() {
         return Err("already has a table".into());
@@ -309,14 +379,25 @@ fn parts(title: &str, lang: &str, today: &str) -> Result<(Vec<String>, String, S
         _ => return Err(format!("bad language `{lang}`: es | en")),
     };
     let header: Vec<String> = header.iter().map(|s| s.to_string()).collect();
-    let rows = [Entry { date: today.into(), desc: opening.into(), debit: 0, credit: 0, balance: 0, bold: false }];
+    let rows = [Entry {
+        date: today.into(),
+        desc: opening.into(),
+        debit: 0,
+        credit: 0,
+        balance: 0,
+        bold: false,
+    }];
     let table = render(&header, &rows);
     Ok((header, prose, table))
 }
 
 fn repo_dir() -> Result<&'static Path, String> {
     let dir = Path::new(".");
-    if git::is_repo(dir) { Ok(dir) } else { Err("not a git repository (git init)".into()) }
+    if git::is_repo(dir) {
+        Ok(dir)
+    } else {
+        Err("not a git repository (git init)".into())
+    }
 }
 
 /// After a fast-forward or merge: lint every account and say what needs a recalc.
@@ -325,9 +406,15 @@ fn check_accounts() {
     scan_accounts(Path::new("."), &mut accounts);
     accounts.sort();
     let mut stale = false;
-    let mut accounts: Vec<String> = accounts.into_iter().flat_map(|a| {
-        ledger::ledger_tabs(&a).ok().filter(|t| !t.is_empty()).map_or_else(|| vec![a], |t| t.into_iter().map(|(id, _)| id).collect())
-    }).collect();
+    let mut accounts: Vec<String> = accounts
+        .into_iter()
+        .flat_map(|a| {
+            ledger::ledger_tabs(&a)
+                .ok()
+                .filter(|t| !t.is_empty())
+                .map_or_else(|| vec![a], |t| t.into_iter().map(|(id, _)| id).collect())
+        })
+        .collect();
     accounts.sort();
     accounts.dedup();
     for a in &accounts {
@@ -389,12 +476,24 @@ fn cmd_balance(initial_files: &[String], args: &[String]) -> Result<(), String> 
             continue;
         }
         let selected = match arg.as_str() {
-            "--" => { positional = true; continue; }
-            "--total" => { only_total = true; continue; }
+            "--" => {
+                positional = true;
+                continue;
+            }
+            "--total" => {
+                only_total = true;
+                continue;
+            }
             "--chart" | "--as-of" => {
-                let value = args.next().filter(|v| !v.starts_with('-'))
+                let value = args
+                    .next()
+                    .filter(|v| !v.starts_with('-'))
                     .ok_or_else(|| format!("balance: {arg} needs a value"))?;
-                let slot = if arg == "--chart" { &mut chart } else { &mut as_of };
+                let slot = if arg == "--chart" {
+                    &mut chart
+                } else {
+                    &mut as_of
+                };
                 if slot.replace(value.as_str()).is_some() {
                     return Err(format!("balance: repeated {arg}"));
                 }
@@ -406,28 +505,65 @@ fn cmd_balance(initial_files: &[String], args: &[String]) -> Result<(), String> 
             "--json" => "json",
             "--csv" => "csv",
             _ if arg.starts_with('-') => return Err(format!("balance: unknown option {arg}")),
-            _ => { files.push(resolve(arg)); continue; }
+            _ => {
+                files.push(resolve(arg));
+                continue;
+            }
         };
         if format.is_some_and(|f| f != selected) {
-            return Err("balance: choose only one of --quiet, --pretty, --markdown, --json, or --csv".into());
+            return Err(
+                "balance: choose only one of --quiet, --pretty, --markdown, --json, or --csv"
+                    .into(),
+            );
         }
         format = Some(selected);
     }
-    if let Some(date) = as_of { account_chart::validate_date(date)?; }
+    if let Some(date) = as_of {
+        account_chart::validate_date(date)?;
+    }
     if chart.is_some() && !files.is_empty() {
         return Err("balance: --chart cannot be combined with account files".into());
     }
     if files.is_empty() {
-        let file = chart.or_else(|| Path::new("chart.md").exists().then_some("chart.md"))
+        let file = chart
+            .or_else(|| Path::new("chart.md").exists().then_some("chart.md"))
             .ok_or("balance needs account files or a chart.md (or --chart path)")?;
         let chart = account_chart::load_chart(file, as_of)?;
-        print!("{}", account_chart::render(&chart, as_of, format.unwrap_or("pretty"), only_total, io::stdout().is_terminal()));
+        print!(
+            "{}",
+            account_chart::render(
+                &chart,
+                as_of,
+                format.unwrap_or("pretty"),
+                only_total,
+                io::stdout().is_terminal()
+            )
+        );
         return Ok(());
     }
     let files = ledger::expand_accounts(&files)?;
-    let accounts = files.iter().map(|f| Ok((if ledger::account_parts(f).1.is_some() { ledger::account_name(f) } else { f.clone() }, account_chart::account_balance(f, as_of)?)))
+    let accounts = files
+        .iter()
+        .map(|f| {
+            Ok((
+                if ledger::account_parts(f).1.is_some() {
+                    ledger::account_name(f)
+                } else {
+                    f.clone()
+                },
+                account_chart::account_balance(f, as_of)?,
+            ))
+        })
         .collect::<Result<Vec<_>, String>>()?;
-    print!("{}", render::render_balances(&accounts, format.unwrap_or("pretty"), only_total, io::stdout().is_terminal()));
+    print!(
+        "{}",
+        render::render_balances(
+            &accounts,
+            format.unwrap_or("pretty"),
+            only_total,
+            io::stdout().is_terminal()
+        )
+    );
     Ok(())
 }
 
@@ -448,7 +584,9 @@ fn cmd_chart_graph(args: &[String]) -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--chart" | "-o" | "--from" | "--to" => {
-                let value = args.next().filter(|v| !v.starts_with('-'))
+                let value = args
+                    .next()
+                    .filter(|v| !v.starts_with('-'))
                     .ok_or_else(|| format!("graph: {arg} needs a value"))?;
                 let slot = match arg.as_str() {
                     "--chart" => &mut file,
@@ -456,7 +594,9 @@ fn cmd_chart_graph(args: &[String]) -> Result<(), String> {
                     "--to" => &mut to,
                     _ => &mut out,
                 };
-                if slot.replace(value.as_str()).is_some() { return Err(format!("graph: repeated {arg}")); }
+                if slot.replace(value.as_str()).is_some() {
+                    return Err(format!("graph: repeated {arg}"));
+                }
             }
             "--monthly" => monthly = true,
             "--total" => only_total = true,
@@ -476,7 +616,9 @@ fn cmd_chart_graph(args: &[String]) -> Result<(), String> {
             fs::write(path, &png).map_err(|e| format!("{path}: {e}"))?;
             println!("wrote {path}");
         }
-        if chart::supported() { chart::display(&png).map_err(|e| format!("graph: {e}"))?; }
+        if chart::supported() {
+            chart::display(&png).map_err(|e| format!("graph: {e}"))?;
+        }
     } else {
         print!("{}", account_chart::render_evolution(&data));
     }
@@ -484,20 +626,33 @@ fn cmd_chart_graph(args: &[String]) -> Result<(), String> {
 }
 
 /// Keep each account's own running balance when charting a combined statement.
-fn chart_accounts(files: &[String], p: &Option<(String, String)>) -> Result<Vec<(String, ledger::Doc)>, String> {
+fn chart_accounts(
+    files: &[String],
+    p: &Option<(String, String)>,
+) -> Result<Vec<(String, ledger::Doc)>, String> {
     if files.len() < 2 {
         return Ok(vec![]);
     }
-    files.iter().map(|file| {
-        let name = ledger::account_name(file);
-        Ok((name, scoped(load(file)?, p)))
-    }).collect()
+    files
+        .iter()
+        .map(|file| {
+            let name = ledger::account_name(file);
+            Ok((name, scoped(load(file)?, p)))
+        })
+        .collect()
 }
 
 /// Display document children independently; explicit account lists retain combined statements.
 fn cmd_show(files: &[String], rest: &[String], separate: bool) -> Result<(), String> {
     let graph = rest.iter().any(|a| a == "--graph");
-    let series: Vec<String> = if graph { rest.iter().filter(|a| ["balance", "debit", "credit"].contains(&a.as_str())).cloned().collect() } else { vec![] };
+    let series: Vec<String> = if graph {
+        rest.iter()
+            .filter(|a| ["balance", "debit", "credit"].contains(&a.as_str()))
+            .cloned()
+            .collect()
+    } else {
+        vec![]
+    };
     let json = rest.iter().any(|a| a == "--json");
     let csv = rest.iter().any(|a| a == "--csv");
     let markdown = rest.iter().any(|a| a == "--markdown");
@@ -509,61 +664,110 @@ fn cmd_show(files: &[String], rest: &[String], separate: bool) -> Result<(), Str
         bad("show: --graph requires the default or --pretty output");
     }
     let pretty = !json && !csv && !markdown;
-    let words: Vec<String> = rest.iter().filter(|a| {
-        !["--json", "--csv", "--pretty", "--markdown"].contains(&a.as_str())
-            && !(graph && ["--graph", "balance", "debit", "credit"].contains(&a.as_str()))
-    }).cloned().collect();
+    let words: Vec<String> = rest
+        .iter()
+        .filter(|a| {
+            !["--json", "--csv", "--pretty", "--markdown"].contains(&a.as_str())
+                && !(graph && ["--graph", "balance", "debit", "credit"].contains(&a.as_str()))
+        })
+        .cloned()
+        .collect();
     let p = period(&words, &today())?;
     // Parse all ledgers before producing output, including structured exports.
     let docs = if separate {
-        files.iter().map(|f| load(f).map(|d| scoped(d, &p))).collect::<Result<Vec<_>, _>>()?
+        files
+            .iter()
+            .map(|f| load(f).map(|d| scoped(d, &p)))
+            .collect::<Result<Vec<_>, _>>()?
     } else {
-        vec![scoped(if files.len() == 1 { load(&files[0])? } else { ledger::combine(files)? }, &p)]
+        vec![scoped(
+            if files.len() == 1 {
+                load(&files[0])?
+            } else {
+                ledger::combine(files)?
+            },
+            &p,
+        )]
     };
-    if separate && json { print!("{{\"accounts\":["); }
+    if separate && json {
+        print!("{{\"accounts\":[");
+    }
     for (index, doc) in docs.into_iter().enumerate() {
         let file = &files[index];
         if json {
-            let title = if separate { Some(ledger::account_name(file)) } else { doc.title().map(|t| t[2..].trim().to_string()) };
-            if separate && index > 0 { print!(","); }
+            let title = if separate {
+                Some(ledger::account_name(file))
+            } else {
+                doc.title().map(|t| t[2..].trim().to_string())
+            };
+            if separate && index > 0 {
+                print!(",");
+            }
             print!("{}", render_json(title.as_deref(), &doc.rows));
         } else if csv {
             let output = render_csv(&doc.header, &doc.rows);
             if separate {
-                if index == 0 { println!("Account,{}", output.lines().next().unwrap_or_default()); }
+                if index == 0 {
+                    println!("Account,{}", output.lines().next().unwrap_or_default());
+                }
                 let name = render::csv_str(&ledger::account_name(file));
-                for line in output.lines().skip(1) { println!("{name},{line}"); }
-            } else { print!("{output}"); }
+                for line in output.lines().skip(1) {
+                    println!("{name},{line}");
+                }
+            } else {
+                print!("{output}");
+            }
         } else {
             if separate {
-                if index > 0 { println!(); }
+                if index > 0 {
+                    println!();
+                }
                 let name = ledger::account_name(file);
                 println!("{}{name}\n", if pretty { "" } else { "## " });
             } else if let Some(t) = doc.title() {
                 println!("{}\n", if pretty { t[2..].trim() } else { t });
             }
-            print!("{}", if pretty {
-                render_pretty(&doc.header, &doc.rows, io::stdout().is_terminal())
-            } else {
-                render(&doc.header, &doc.rows)
-            });
+            print!(
+                "{}",
+                if pretty {
+                    render_pretty(&doc.header, &doc.rows, io::stdout().is_terminal())
+                } else {
+                    render(&doc.header, &doc.rows)
+                }
+            );
         }
         if graph && chart::supported() {
-            let series = if series.is_empty() { vec!["balance".to_string()] } else { series.clone() };
-            let accounts = if separate { vec![] } else { chart_accounts(files, &p)? };
-            let png = if accounts.is_empty() { graph_png(&doc, &p, &series)? } else { graph_png_accounts(&doc, &p, &series, &accounts)? };
+            let series = if series.is_empty() {
+                vec!["balance".to_string()]
+            } else {
+                series.clone()
+            };
+            let accounts = if separate {
+                vec![]
+            } else {
+                chart_accounts(files, &p)?
+            };
+            let png = if accounts.is_empty() {
+                graph_png(&doc, &p, &series)?
+            } else {
+                graph_png_accounts(&doc, &p, &series, &accounts)?
+            };
             if let Some(png) = png {
                 chart::display(&png).map_err(|e| format!("graph: {e}"))?;
             }
         }
     }
-    if separate && json { println!("]}}"); }
+    if separate && json {
+        println!("]}}");
+    }
     Ok(())
 }
 
 /// Lint every account, or recalculate each ledger independently after parsing all targets.
 fn cmd_check(files: &[String], cmd: &str, rest: &[String]) -> Result<(), String> {
-    if (cmd == "lint" && !rest.is_empty()) || (cmd == "recalc" && !rest.is_empty() && rest != ["--dry-run"]) {
+    if (cmd == "lint" && !rest.is_empty())
+        || (cmd == "recalc" && !rest.is_empty() && rest != ["--dry-run"])
+    {
         return Err(format!("{cmd}: unexpected arguments"));
     }
     let mut docs = Vec::new();
@@ -571,16 +775,29 @@ fn cmd_check(files: &[String], cmd: &str, rest: &[String]) -> Result<(), String>
     for file in files {
         match load(file) {
             Ok(doc) => {
-                let issues = if cmd == "lint" { lint(&doc.rows) }
-                    else if !rest.is_empty() { recalc_diff(&doc.rows) } else { vec![] };
-                errors.extend(issues.into_iter().map(|e| format!("{}: {e}", ledger::account_name(file))));
+                let issues = if cmd == "lint" {
+                    lint(&doc.rows)
+                } else if !rest.is_empty() {
+                    recalc_diff(&doc.rows)
+                } else {
+                    vec![]
+                };
+                errors.extend(
+                    issues
+                        .into_iter()
+                        .map(|e| format!("{}: {e}", ledger::account_name(file))),
+                );
                 docs.push((file, doc));
             }
             Err(e) => errors.push(e),
         }
     }
-    if !errors.is_empty() { return Err(errors.join("\n")); }
-    if cmd == "lint" || !rest.is_empty() { return Ok(()); }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    if cmd == "lint" || !rest.is_empty() {
+        return Ok(());
+    }
     for (file, doc) in &mut docs {
         recalc(&mut doc.rows);
         doc.save(file)?;
@@ -588,9 +805,18 @@ fn cmd_check(files: &[String], cmd: &str, rest: &[String]) -> Result<(), String>
     let mut saved = std::collections::HashSet::new();
     for (file, _) in docs {
         let path = ledger::account_parts(file).0;
-        if saved.insert(path) && git::account_in_tree(Path::new("."), path) && git::autocommit(Path::new(".")) {
-            let note = git::commit_push(Path::new("."), path, &format!("mdl: {} recalc", ledger::account_name(path)))?;
-            if note != "pushed" { eprintln!("{note}"); }
+        if saved.insert(path)
+            && git::account_in_tree(Path::new("."), path)
+            && git::autocommit(Path::new("."))
+        {
+            let note = git::commit_push(
+                Path::new("."),
+                path,
+                &format!("mdl: {} recalc", ledger::account_name(path)),
+            )?;
+            if note != "pushed" {
+                eprintln!("{note}");
+            }
         }
     }
     Ok(())
@@ -620,7 +846,9 @@ fn run() -> Result<(), String> {
         [c, m @ ..] if c == "push" => return cmd_push(m),
         [c, r @ ..] if c == "init" => return cmd_init(r),
         [c, rest @ ..] if c == "edit" => {
-            let [file] = rest else { bad("edit needs exactly one file name") };
+            let [file] = rest else {
+                bad("edit needs exactly one file name")
+            };
             return cmd_edit(file);
         }
         [c, m @ ..] if c == "sync" => {
@@ -635,37 +863,70 @@ fn run() -> Result<(), String> {
     }
     // More accounts may follow the first (a shell glob, say): every word up to the
     // command that names an existing file. show, print and graph combine them.
-    const COMMANDS: [&str; 13] = ["show", "print", "graph", "lint", "balance", "recalc", "debit", "credit", "note", "edit", "move", "flag", "delete"];
-    let n = 1 + args[1..].iter().take_while(|a| !COMMANDS.contains(&a.as_str()) && Path::new(ledger::account_parts(&resolve(a)).0).is_file()).count();
+    const COMMANDS: [&str; 13] = [
+        "show", "print", "graph", "lint", "balance", "recalc", "debit", "credit", "note", "edit",
+        "move", "flag", "delete",
+    ];
+    let n = 1 + args[1..]
+        .iter()
+        .take_while(|a| {
+            !COMMANDS.contains(&a.as_str())
+                && Path::new(ledger::account_parts(&resolve(a)).0).is_file()
+        })
+        .count();
     let files: Vec<String> = args[..n].iter().map(|f| resolve(f)).collect();
     // Display flags and period selectors imply `show`; validation stays in the
     // same period parser used by `print`.
     let show = "show".to_string();
     let (cmd, rest): (&String, &[String]) = match &args[n..] {
         [] => (&show, &[]),
-        [first, ..] if ["--json", "--csv", "--pretty", "--markdown", "this", "last"].contains(&first.as_str())
-            || first.as_bytes().first().is_some_and(u8::is_ascii_digit) => (&show, &args[n..]),
+        [first, ..]
+            if ["--json", "--csv", "--pretty", "--markdown", "this", "last"]
+                .contains(&first.as_str())
+                || first.as_bytes().first().is_some_and(u8::is_ascii_digit) =>
+        {
+            (&show, &args[n..])
+        }
         [cmd, rest @ ..] => (cmd, rest),
     };
     if cmd == "balance" {
         return cmd_balance(&files, rest);
     }
-    if cmd == "edit" && rest.is_empty() && files.len() == 1 { return cmd_edit(&files[0]); }
+    if cmd == "edit" && rest.is_empty() && files.len() == 1 {
+        return cmd_edit(&files[0]);
+    }
     let expanded = ledger::expand_accounts(&files)?;
     let document = expanded != files;
-    if cmd == "show" { return cmd_show(&expanded, rest, document); }
-    if cmd == "lint" || cmd == "recalc" { return cmd_check(&expanded, cmd, rest); }
+    if cmd == "show" {
+        return cmd_show(&expanded, rest, document);
+    }
+    if cmd == "lint" || cmd == "recalc" {
+        return cmd_check(&expanded, cmd, rest);
+    }
     if document && (cmd == "print" || cmd == "graph") {
         if expanded.len() > 1 && rest.iter().any(|a| a == "-o") {
-            return Err(format!("{cmd}: select a specific account when using -o with a multi-ledger document"));
+            return Err(format!(
+                "{cmd}: select a specific account when using -o with a multi-ledger document"
+            ));
         }
         // Validate all targets before creating any output files.
-        for file in &expanded { load(file)?; }
-        for file in &expanded { run_command(std::slice::from_ref(file), cmd, rest)?; }
+        for file in &expanded {
+            load(file)?;
+        }
+        for file in &expanded {
+            run_command(std::slice::from_ref(file), cmd, rest)?;
+        }
         return Ok(());
     }
     if document {
-        return Err(format!("{cmd}: select a specific account: {}", expanded.iter().map(|f| ledger::account_name(f)).collect::<Vec<_>>().join(", ")));
+        return Err(format!(
+            "{cmd}: select a specific account: {}",
+            expanded
+                .iter()
+                .map(|f| ledger::account_name(f))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     run_command(&files, cmd, rest)
 }
@@ -676,20 +937,36 @@ fn run_command(files: &[String], cmd: &str, rest: &[String]) -> Result<(), Strin
         &files[0]
     } else if cmd == "show" || cmd == "print" || cmd == "graph" {
         // ponytail: the PDF is named after every stem; a long glob makes a long name
-        let stems: Vec<String> = files.iter().map(|f| {
-            let (path, id) = ledger::account_parts(f);
-            let stem = Path::new(path).file_stem().unwrap_or_default().to_string_lossy();
-            id.map_or_else(|| stem.to_string(), |id| format!("{stem}-{id}"))
-        }).collect();
-        combined = Path::new(ledger::account_parts(&files[0]).0).with_file_name(stems.join("+")).with_extension("md").to_string_lossy().into_owned();
+        let stems: Vec<String> = files
+            .iter()
+            .map(|f| {
+                let (path, id) = ledger::account_parts(f);
+                let stem = Path::new(path)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                id.map_or_else(|| stem.to_string(), |id| format!("{stem}-{id}"))
+            })
+            .collect();
+        combined = Path::new(ledger::account_parts(&files[0]).0)
+            .with_file_name(stems.join("+"))
+            .with_extension("md")
+            .to_string_lossy()
+            .into_owned();
         &combined
     } else {
-        bad(&format!("{cmd} takes one account; only show, print and graph combine several"))
+        bad(&format!(
+            "{cmd} takes one account; only show, print and graph combine several"
+        ))
     };
     if cmd == "edit" && rest.is_empty() {
         return cmd_edit(file);
     }
-    let mut doc = if files.len() == 1 { load(file)? } else { ledger::combine(&files)? };
+    let mut doc = if files.len() == 1 {
+        load(file)?
+    } else {
+        ledger::combine(&files)?
+    };
     let what: String;
 
     match cmd {
@@ -700,14 +977,29 @@ fn run_command(files: &[String], cmd: &str, rest: &[String]) -> Result<(), Strin
                 Some(_) => bad("graph: -o needs a PNG file name"),
                 None => None,
             };
-            let series: Vec<String> = rest.iter().filter(|w| ["balance", "debit", "credit"].contains(&w.as_str())).cloned().collect();
-            let words: Vec<String> = rest.into_iter().filter(|w| !["balance", "debit", "credit"].contains(&w.as_str())).collect();
+            let series: Vec<String> = rest
+                .iter()
+                .filter(|w| ["balance", "debit", "credit"].contains(&w.as_str()))
+                .cloned()
+                .collect();
+            let words: Vec<String> = rest
+                .into_iter()
+                .filter(|w| !["balance", "debit", "credit"].contains(&w.as_str()))
+                .collect();
             let p = period(&words, &today())?;
             let doc = scoped(doc, &p);
             if out.is_some() || chart::supported() {
-                let series = if series.is_empty() { vec!["balance".to_string()] } else { series };
+                let series = if series.is_empty() {
+                    vec!["balance".to_string()]
+                } else {
+                    series
+                };
                 let accounts = chart_accounts(&files, &p)?;
-                let png = if accounts.is_empty() { graph_png(&doc, &p, &series)? } else { graph_png_accounts(&doc, &p, &series, &accounts)? };
+                let png = if accounts.is_empty() {
+                    graph_png(&doc, &p, &series)?
+                } else {
+                    graph_png_accounts(&doc, &p, &series, &accounts)?
+                };
                 if let Some(png) = png {
                     if let Some(path) = out {
                         fs::write(&path, &png).map_err(|e| format!("{path}: {e}"))?;
@@ -720,7 +1012,9 @@ fn run_command(files: &[String], cmd: &str, rest: &[String]) -> Result<(), Strin
                     return Err("no graph data for the selected period and series".into());
                 }
             } else {
-                println!("Inline graphics need Ghostty or Kitty; use -o chart.png to save the graph.");
+                println!(
+                    "Inline graphics need Ghostty or Kitty; use -o chart.png to save the graph."
+                );
             }
             return Ok(());
         }
@@ -733,15 +1027,25 @@ fn run_command(files: &[String], cmd: &str, rest: &[String]) -> Result<(), Strin
                 Some(_) => bad("print: -o needs a file name"),
                 None => None,
             };
-            let (flags, words): (Vec<String>, Vec<String>) = rest.into_iter().partition(|w| ["--graph", "balance", "debit", "credit"].contains(&w.as_str()));
-            let mut series: Vec<String> = flags.iter().filter(|w| *w != "--graph").cloned().collect();
+            let (flags, words): (Vec<String>, Vec<String>) = rest
+                .into_iter()
+                .partition(|w| ["--graph", "balance", "debit", "credit"].contains(&w.as_str()));
+            let mut series: Vec<String> =
+                flags.iter().filter(|w| *w != "--graph").cloned().collect();
             if series.is_empty() && !flags.is_empty() {
                 series.push("balance".into());
             }
             let p = period(&words, &today())?;
             let doc = scoped(doc, &p);
-            let accounts = if series.is_empty() { vec![] } else { chart_accounts(&files, &p)? };
-            println!("{}", print_pdf(&doc, file, &p, &series, &accounts, out.as_deref())?);
+            let accounts = if series.is_empty() {
+                vec![]
+            } else {
+                chart_accounts(&files, &p)?
+            };
+            println!(
+                "{}",
+                print_pdf(&doc, file, &p, &series, &accounts, out.as_deref())?
+            );
             return Ok(());
         }
         "debit" | "credit" | "note" => {
@@ -760,21 +1064,36 @@ fn run_command(files: &[String], cmd: &str, rest: &[String]) -> Result<(), Strin
             }
             let i = add_entry(&mut doc.rows, date, debit, credit, desc.join(" "))?;
             if i + 1 < doc.rows.len() {
-                println!("inserted as row {} (before {})", i + 1, doc.rows[i + 1].date);
+                println!(
+                    "inserted as row {} (before {})",
+                    i + 1,
+                    doc.rows[i + 1].date
+                );
             }
             what = entry_what(debit, credit, &desc.join(" "));
         }
         "edit" => {
-            let [n, date, debit, credit, desc @ ..] = rest else { bad("edit needs <row> <date> <debit|-> <credit|-> <description...>") };
+            let [n, date, debit, credit, desc @ ..] = rest else {
+                bad("edit needs <row> <date> <debit|-> <credit|-> <description...>")
+            };
             if desc.is_empty() {
                 bad("edit needs a description")
             }
             let i = row_index(n, doc.rows.len())?;
-            edit_entry(&mut doc.rows, i, date.clone(), amount_arg(debit)?, amount_arg(credit)?, desc.join(" "))?;
+            edit_entry(
+                &mut doc.rows,
+                i,
+                date.clone(),
+                amount_arg(debit)?,
+                amount_arg(credit)?,
+                desc.join(" "),
+            )?;
             what = format!("edit row {}: {}", i + 1, desc.join(" "));
         }
         "move" => {
-            let [n, dir] = rest else { bad("move needs <row> up|down") };
+            let [n, dir] = rest else {
+                bad("move needs <row> up|down")
+            };
             let up = match dir.as_str() {
                 "up" => true,
                 "down" => false,
@@ -782,17 +1101,30 @@ fn run_command(files: &[String], cmd: &str, rest: &[String]) -> Result<(), Strin
             };
             let i = row_index(n, doc.rows.len())?;
             let j = move_entry(&mut doc.rows, i, up)?;
-            println!("row {} moved {dir} to row {} ({})", i + 1, j + 1, doc.rows[j].date);
+            println!(
+                "row {} moved {dir} to row {} ({})",
+                i + 1,
+                j + 1,
+                doc.rows[j].date
+            );
             what = format!("move row {} {dir}", i + 1);
         }
         "flag" => {
-            let [n] = rest else { bad("flag needs a row number") };
+            let [n] = rest else {
+                bad("flag needs a row number")
+            };
             let i = row_index(n, doc.rows.len())?;
             doc.rows[i].bold = !doc.rows[i].bold;
-            what = format!("{} row {}", if doc.rows[i].bold { "flag" } else { "unflag" }, i + 1);
+            what = format!(
+                "{} row {}",
+                if doc.rows[i].bold { "flag" } else { "unflag" },
+                i + 1
+            );
         }
         "delete" => {
-            let [n] = rest else { bad("delete needs a row number") };
+            let [n] = rest else {
+                bad("delete needs a row number")
+            };
             let i = row_index(n, doc.rows.len())?;
             let e = delete_entry(&mut doc.rows, i)?;
             what = format!("delete row {}: {}", i + 1, e.desc);
@@ -832,16 +1164,35 @@ mod tests {
         let table = "| Fecha      | Descripción   | Debe | Haber | Saldo |\n|------------|---------------|-----:|------:|------:|\n| 2026-09-18 | Saldo inicial |      |       |  0.00 |\n";
         // notes above stay, a blank line separates them from the table, whatever the ending
         let notes = "# Caja\n\nCta 123\n- 2026-09-01 algo";
-        for (text, sep) in [(notes, "\n\n"), (&format!("{notes}\n"), "\n"), (&format!("{notes}\n\n"), "")] {
-            assert_eq!(init_text(Some(text), "Caja", "es", "2026-09-18").unwrap(), format!("{text}{sep}{table}"));
+        for (text, sep) in [
+            (notes, "\n\n"),
+            (&format!("{notes}\n"), "\n"),
+            (&format!("{notes}\n\n"), ""),
+        ] {
+            assert_eq!(
+                init_text(Some(text), "Caja", "es", "2026-09-18").unwrap(),
+                format!("{text}{sep}{table}")
+            );
         }
-        assert_eq!(init_text(Some(""), "Caja", "es", "2026-09-18").unwrap(), table);
-        assert_eq!(init_text(Some(DOC), "Caja", "es", "2026-09-18").unwrap_err(), "already has a table");
-        assert_eq!(init_text(None, "Caja", "es", "2026-09-18").unwrap(), template("Caja", "es", "2026-09-18").unwrap());
+        assert_eq!(
+            init_text(Some(""), "Caja", "es", "2026-09-18").unwrap(),
+            table
+        );
+        assert_eq!(
+            init_text(Some(DOC), "Caja", "es", "2026-09-18").unwrap_err(),
+            "already has a table"
+        );
+        assert_eq!(
+            init_text(None, "Caja", "es", "2026-09-18").unwrap(),
+            template("Caja", "es", "2026-09-18").unwrap()
+        );
         // the result is an account with the notes as its prose
         let out = init_text(Some(notes), "Caja", "es", "2026-09-18").unwrap();
         let (header, rows) = load_str(&out);
-        assert_eq!((header[2].as_str(), rows.len(), rows[0].desc.as_str()), ("Debe", 1, "Saldo inicial"));
+        assert_eq!(
+            (header[2].as_str(), rows.len(), rows[0].desc.as_str()),
+            ("Debe", 1, "Saldo inicial")
+        );
     }
 
     #[test]
@@ -857,7 +1208,10 @@ mod tests {
         let cash = load("cash.md").unwrap();
         assert_eq!(doc.rows.len(), cash.rows.len() + 2);
         // same day: the accounts' order; the balance runs over both
-        assert_eq!((doc.rows[1].desc.as_str(), doc.rows[2].desc.as_str()), ("cash: Counter sale", "bank: Deposit"));
+        assert_eq!(
+            (doc.rows[1].desc.as_str(), doc.rows[2].desc.as_str()),
+            ("cash: Counter sale", "bank: Deposit")
+        );
         assert_eq!(doc.rows[2].balance, 15000 + 1000);
         assert_eq!(balance(&doc.rows), balance(&cash.rows) + 900);
         assert!(lint(&doc.rows).is_empty());
@@ -872,7 +1226,10 @@ mod tests {
         let en = template("Petty cash", "en", "2026-09-18").unwrap();
         assert!(en.contains("# Petty cash\n\nPetty cash ledger. Balance = Σ debit − Σ credit.\n\n| Date       | Description     | Debit | Credit | Balance |\n"));
         assert!(en.ends_with("| 2026-09-18 | Opening balance |       |        |    0.00 |\n"));
-        assert_eq!(template("x", "fr", "2026-09-18").unwrap_err(), "bad language `fr`: es | en");
+        assert_eq!(
+            template("x", "fr", "2026-09-18").unwrap_err(),
+            "bad language `fr`: es | en"
+        );
 
         // the template is a valid, clean account in either language, and its labels
         // are the ones a period statement's opening row and a rewrite keep
@@ -882,14 +1239,20 @@ mod tests {
         fs::write(&file, &en).unwrap();
         let path = file.to_str().unwrap();
         let mut doc = load(path).unwrap();
-        assert_eq!(doc.header, ["Date", "Description", "Debit", "Credit", "Balance"]);
+        assert_eq!(
+            doc.header,
+            ["Date", "Description", "Debit", "Credit", "Balance"]
+        );
         assert!(lint(&doc.rows).is_empty());
         add_entry(&mut doc.rows, "2026-10-02".into(), 1000, 0, "Sale".into()).unwrap();
         doc.save(path).unwrap();
         let doc = load(path).unwrap();
         assert_eq!((doc.rows.len(), doc.rows[1].balance), (2, 1000));
         let d = scoped(doc, &Some(("2026-10".into(), "2026-10".into())));
-        assert_eq!((d.rows[0].desc.as_str(), d.rows[0].balance, d.rows.len()), ("Balance", 0, 2));
+        assert_eq!(
+            (d.rows[0].desc.as_str(), d.rows[0].balance, d.rows.len()),
+            ("Balance", 0, 2)
+        );
         assert!(render(&d.header, &d.rows).starts_with("| Date "));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -899,16 +1262,37 @@ mod tests {
     fn git_round_trip() {
         use std::process::Command;
         let sh = |dir: &Path, args: &[&str]| {
-            let o = Command::new("git").arg("-C").arg(dir).args(args).output().expect("git");
-            assert!(o.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&o.stderr));
+            let o = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(
+                o.status.success(),
+                "git {:?}: {}",
+                args,
+                String::from_utf8_lossy(&o.stderr)
+            );
         };
         let base = std::env::temp_dir().join(format!("mdl-git-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (remote, a, b) = (base.join("remote.git"), base.join("a"), base.join("b"));
         fs::create_dir_all(&remote).unwrap();
-        sh(&remote, &["-c", "init.defaultBranch=main", "init", "--bare", "--quiet"]);
+        sh(
+            &remote,
+            &["-c", "init.defaultBranch=main", "init", "--bare", "--quiet"],
+        );
         let clone = |dst: &Path| {
-            sh(&base, &["clone", "--quiet", remote.to_str().unwrap(), dst.to_str().unwrap()]);
+            sh(
+                &base,
+                &[
+                    "clone",
+                    "--quiet",
+                    remote.to_str().unwrap(),
+                    dst.to_str().unwrap(),
+                ],
+            );
             sh(dst, &["config", "user.email", "t@example.com"]);
             sh(dst, &["config", "user.name", "t"]);
             sh(dst, &["config", "commit.gpgsign", "false"]);
@@ -928,17 +1312,35 @@ mod tests {
         assert_eq!(git::sync(&a).unwrap(), git::State::UpToDate);
 
         clone(&b);
-        fs::write(a.join("caja.md"), format!("{table}| 2026-09-02 | a | 1.00 | | 2.00 |\n")).unwrap();
-        assert_eq!(push_pending(&a, "from a").unwrap().1, "committed: from a; pushed");
-        assert_eq!(git::pull(&b).unwrap(), (true, "fast-forwarded to the upstream"));
-        assert!(fs::read_to_string(b.join("caja.md")).unwrap().contains("| a |"));
+        fs::write(
+            a.join("caja.md"),
+            format!("{table}| 2026-09-02 | a | 1.00 | | 2.00 |\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            push_pending(&a, "from a").unwrap().1,
+            "committed: from a; pushed"
+        );
+        assert_eq!(
+            git::pull(&b).unwrap(),
+            (true, "fast-forwarded to the upstream")
+        );
+        assert!(fs::read_to_string(b.join("caja.md"))
+            .unwrap()
+            .contains("| a |"));
 
         // Divergence on different files requires a manual merge.
         fs::write(a.join("banco.md"), table).unwrap();
         sh(&a, &["add", "banco.md"]);
         sh(&a, &["commit", "--quiet", "-m", "Enroll banco"]);
         push_pending(&a, "").unwrap();
-        fs::write(b.join("caja.md"), format!("{table}| 2026-09-02 | a | 1.00 | | 2.00 |\n| 2026-09-03 | b | | 0.50 | 1.50 |\n")).unwrap();
+        fs::write(
+            b.join("caja.md"),
+            format!(
+                "{table}| 2026-09-02 | a | 1.00 | | 2.00 |\n| 2026-09-03 | b | | 0.50 | 1.50 |\n"
+            ),
+        )
+        .unwrap();
         assert!(git::commit_all(&b, "from b").unwrap());
         assert_eq!(git::sync(&b).unwrap(), git::State::Diverged);
         assert!(git::pull(&b).unwrap_err().contains("diverged"));
@@ -948,7 +1350,13 @@ mod tests {
         assert_eq!(git::push(&b), "pushed");
 
         // Divergence at the same tail also leaves the working tree untouched.
-        fs::write(a.join("caja.md"), format!("{table}| 2026-09-02 | a | 1.00 | | 2.00 |\n| 2026-09-04 | x | 1.00 | | 3.00 |\n")).unwrap();
+        fs::write(
+            a.join("caja.md"),
+            format!(
+                "{table}| 2026-09-02 | a | 1.00 | | 2.00 |\n| 2026-09-04 | x | 1.00 | | 3.00 |\n"
+            ),
+        )
+        .unwrap();
         assert!(git::commit_all(&a, "a again").unwrap());
         assert_eq!(git::sync(&a).unwrap(), git::State::Diverged);
         let err = git::pull(&a).unwrap_err();
